@@ -457,7 +457,7 @@ class TestStep344EndToEndIntegration(unittest.TestCase):
         self.assertIn("metrics", metrics)
 
         analyze_body = json.dumps(
-            {"query": "Fasting Blood Glucose: 95 mg/dL", "gender": "Male", "age": "adult"}
+            {"query": "Fasting Blood Glucose: 95 mg/dL", "gender": "Male", "age_years": 35}
         ).encode("utf-8")
         code, analyze_data = _dispatch(
             "POST",
