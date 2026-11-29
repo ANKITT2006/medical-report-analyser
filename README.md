@@ -1,56 +1,73 @@
-# 🩺 MediPulse AI — Medical Report Analyser
+# MediPulse AI — Medical Report Analyser
 
-An intelligent, AI-powered healthcare web application designed to translate complex medical reports and diagnostic lab results into plain-English, clinically grounded insights.
+A schema-driven clinical decision support prototype that extracts laboratory observations from uploaded documents or pasted lab text, normalizes units and biomarker aliases against a canonical SQLite clinical database, and evaluates adult reference intervals and diagnostic thresholds.
 
-> ⚠️ **Disclaimer:** MediPulse AI is an educational and demonstrational prototype designed for health literacy and accessibility. It is **not** a substitute for professional medical advice, diagnosis, or clinical treatment. Always consult a licensed healthcare professional.
-
----
-
-## 📌 Project Overview
-
-Medical lab reports often contain confusing acronyms and reference numbers (e.g. MCV, MCH, HbA1c, eGFR, SGPT) that can be difficult for patients to understand. **MediPulse AI** bridges this gap by automatically extracting biomarkers, evaluating them against gender- and age-calibrated clinical reference ranges, and generating clear patient summaries, dietary suggestions, and doctor consultation questions.
+> **Disclaimer:** MediPulse AI is an educational and demonstrational prototype designed for health literacy and accessibility. It is **not** a substitute for professional medical advice, diagnosis, or clinical treatment. Always consult a licensed healthcare professional.
 
 ---
 
-## ✨ Features
+## Project Overview
 
-- ⚡ **Instant Multi-Panel Biomarker Engine:** Automatically detects and extracts 40+ clinical parameters across:
-  - **Complete Blood Count (CBC):** Hemoglobin, RBC, WBC, Platelets, Hematocrit, MCV, MCH, Ferritin
-  - **Lipid & Cardiovascular Panel:** Total Cholesterol, HDL ("Good"), LDL ("Bad"), Triglycerides
-  - **Metabolic & Diabetes Profile:** Fasting Blood Sugar, HbA1c
-  - **Kidney / Renal Function:** Serum Creatinine, Blood Urea Nitrogen (BUN), eGFR, Uric Acid
-  - **Liver / Hepatic Function:** ALT / SGPT, AST / SGOT, Total Bilirubin
-  - **Thyroid:** TSH (Thyroid Stimulating Hormone)
-- 📊 **Visual Range Position Meters:** Interactive gauges showing where your biomarker falls (`[ Low | Normal | High ]`).
-- 🧪 **1-Click Pre-loaded Clinical Cases:** Test instantly with realistic scenarios:
-  1. *Complete Blood Count (CBC) — Microcytic Anemia*
-  2. *Lipid Profile — Cardiovascular Risk*
-  3. *Comprehensive Metabolic Panel — Diabetes & Renal Strain*
-  4. *Routine Wellness Checkup — Optimal Baseline*
-- 📄 **Flexible Input Support:** Drag-and-drop file upload (TXT, CSV, PDF/Image OCR preview) or direct text pasting.
-- 🥗 **Tailored Lifestyle Guidance:** Personalized dietary recommendations, physical activity plans, and items to avoid based on flagged markers.
-- 🩺 **Doctor Discussion Prep Kit:** High-yield questions to ask your healthcare provider at your next visit.
-- 💬 **Interactive AI Health Assistant:** In-app medical Q&A chat for follow-up inquiries.
-- 🖨️ **Print & Export:** One-click formatted PDF printing and summary clipboard export.
-- 🌓 **Dark / Light Theme:** Modern clinical glassmorphism design with persistent theme toggle.
+Medical lab reports often use abbreviations and heterogeneous units (e.g., MCV, MCH, HbA1c, eGFR, `mmol/L` vs `mg/dL`). **MediPulse AI** routes pasted text and uploaded documents through deterministic format detection, PDF/OCR/text extraction, unit normalization, and database-backed clinical evaluation, surfacing explicit **Extraction & Ingestion Diagnostics** for any observations that cannot be safely evaluated.
 
 ---
 
-## 🛠️ Tech Stack
+## Implemented Clinical Coverage (20 Canonical Biomarkers, 4 Panels)
 
-- **Frontend:** HTML5, CSS3 (Modern Glassmorphism & Custom Properties), Vanilla JavaScript (ES6+ Modules)
-- **Tooling & Dev Server:** Vite 8
-- **Backend Service:** Python (Built-in standard library HTTP server or Flask/FastAPI)
-- **Typography & Icons:** Google Fonts (*Outfit* & *Plus Jakarta Sans*), Font Awesome 6
+MediPulse AI currently supports **20 LOINC 2.83-verified biomarkers** across **4 clinical panels** (`datasets/reference_data/`):
+
+1. **Complete Blood Count (CBC — 8 biomarkers):** Hemoglobin, Red Blood Cell Count (RBC), White Blood Cell Count (WBC), Platelet Count, Hematocrit, MCV, MCH, MCHC
+2. **Lipid & Cardiovascular Profile (4 biomarkers):** Total Cholesterol, LDL Cholesterol, HDL Cholesterol, Triglycerides
+3. **Glycemic & Diabetes Profile (3 biomarkers):** Fasting Plasma Glucose, Random Plasma Glucose, Hemoglobin A1c (HbA1c)
+4. **Kidney Function Test (KFT — 5 biomarkers):** Serum Creatinine, Blood Urea, Blood Urea Nitrogen (BUN), Estimated Glomerular Filtration Rate (eGFR), Serum Uric Acid
+
+### Known Clinical Coverage Limitations
+- **Unsupported Panels:** Liver Function Tests (LFT: ALT, AST, ALP, Bilirubin, Albumin), Thyroid Function (TSH, T3, T4), and Ferritin are **not** currently implemented in the canonical dataset. Unrecognized biomarkers are reported as `UNKNOWN_BIOMARKER` / `Inconclusive` and never labeled normal.
+- **Adult-Only Reference Intervals & Input Validation:**
+  - **Clinical Reference Interval Coverage:** All 26 canonical reference intervals cover `NOT_PREGNANT` adults aged 18 and above (`age >= 18`), per the canonical metadata. Pediatric (`< 18`) and pregnancy-specific reference intervals are not included; unsupported demographics evaluate as `Inconclusive`.
+  - **Application Age Input Validation:** The frontend and API validate optional numeric patient age (`age_years`) within **18–120 years** as an input boundary.
+- **eGFR Age Coverage:** The canonical `egfr` reference interval currently covers ages **18–39** only; adults aged `40+` evaluate as `Inconclusive` until expanded.
+- **Sex-Stratified Biomarkers:** `hemoglobin`, `hematocrit`, `rbc`, `creatinine`, `uric_acid`, and `hdl` require explicit `male` or `female` biological sex context; missing sex context evaluates as `Inconclusive`.
 
 ---
 
-## 🚀 Quick Start & Installation
+## Supported Document Formats & Ingestion Pipeline
+
+- **Supported Upload Formats (`POST /analyze-document`, max 10 MB):**
+  - `TXT` (plain text)
+  - `CSV` (comma-separated values)
+  - `TSV` (tab-separated values)
+  - `PDF` (digital text/table extraction via `pdfplumber`, with local RapidOCR fallback via `pypdfium2` for scanned pages)
+  - `PNG` and `JPEG` (local CPU-only RapidOCR via ONNX Runtime, subject to a `>= 0.85` confidence gate)
+- **Extraction & Ingestion Diagnostics:** Uncertain OCR tables, low-confidence OCR detections, missing units, unsupported units, and unrecognized biomarkers are surfaced separately in the **Extraction & Ingestion Diagnostics** panel and never enter clinical scoring.
+- **Inconclusive Safety:** When zero biomarkers can be clinically evaluated, `health_score` is `null` (rendered as `--` in the UI) with `risk_level: "Inconclusive"` and no reassuring clinical narrative or generic recommendations.
+
+---
+
+## Architecture & API Endpoints
+
+- **Backend Requirement:** The Python backend (`website/app.py`) is **required** for all clinical analysis. The frontend does not perform standalone client-side biomarker scoring or offline diagnosis.
+- **API Endpoints (`http://127.0.0.1:5000`):**
+  - `GET /health` — Backend and SQLite database health status (`registered_biomarkers`, `active_clinical_protocols`).
+  - `GET /metrics` — Lists the 20 canonical biomarkers registered in `data/clinical_knowledge.db`.
+  - `POST /analyze` — Evaluates pasted report text (`query`, `gender`, optional numeric `age_years` `18–120`).
+  - `POST /analyze-document` — Accepts single-file `multipart/form-data` uploads (`file`, `gender`, optional numeric `age_years` `18–120`) through `DocumentFormatDetector` → Extractor → `ObservationNormalizer` → `DiagnosticEngine`.
+
+---
+
+## Tech Stack
+
+- **Frontend:** HTML5, CSS3, Vanilla JavaScript (`website/index.html`, `website/style.css`, `website/script.js`), served via Vite 8
+- **Backend & Clinical Engine:** Python 3.13 (`http.server`, `clinical_engine/`), SQLite (`data/clinical_knowledge.db`)
+- **Document Processing:** `pdfplumber`, `pdfminer.six`, `pypdfium2`, `Pillow`, `rapidocr`, `onnxruntime` (`CPUExecutionProvider`), `opencv-python-headless`
+
+---
+
+## Quick Start & Installation
 
 ### Prerequisites
-- **Node.js:** v18.0.0 or later
-- **npm:** v9.0.0 or later
-- *(Optional)* Python 3.9+ for backend API
+- **Python:** 3.13 (with virtual environment `.venv`)
+- **Node.js:** v18.0.0 or later & **npm**
 
 ### 1. Clone the Repository
 ```bash
@@ -58,57 +75,57 @@ git clone https://github.com/ANKITT2006/medical-report-analyser.git
 cd medical-report-analyser
 ```
 
-### 2. Install Dependencies
+### 2. Install Python & Frontend Dependencies
 ```bash
+python -m venv .venv
+.\.venv\Scripts\activate
+pip install -r requirements.txt
 npm install
 ```
 
-### 3. Run Development Server
-```bash
-npm run dev
-```
-Open your browser and navigate to:
-```
-http://localhost:5173/
-```
-
-### 4. Optional: Run Python Backend
+### 3. Start the Python Backend (Required)
 ```bash
 python website/app.py
 ```
-*(The frontend runs fully standalone client-side out of the box, with optional hybrid fallback to the Python backend).*
+Backend API listens on `http://127.0.0.1:5000`.
+
+### 4. Start the Frontend Dev Server
+```bash
+npm run dev
+```
+Open `http://127.0.0.1:5173/` in your browser.
+
+### 5. Run Verification Commands
+```bash
+python -m unittest discover -v tests
+python scripts/validate_phase_2.py
+python -m pip check
+```
 
 ---
 
-## 📂 Project Structure
+## Project Structure
 
-```
+```text
 medical-report-analyser/
+├── clinical_engine/
+│   ├── domain/          # Canonical schemas and clinical enums
+│   ├── pipeline/        # Document detector, extractors (text/PDF/OCR), normalizer, engine
+│   └── storage/         # SQLite repository & canonical dataset adapter
 ├── website/
-│   ├── index.html      # Main clinical web application interface
-│   ├── style.css       # Healthcare theme styling, animations & dark mode
-│   ├── script.js       # Diagnostic parser, biomarker DB & AI logic
-│   └── app.py          # Python REST API backend service
-├── package.json        # NPM configuration & scripts
-├── package-lock.json   # Locked dependency tree
-├── .gitignore          # Git exclusion rules
-└── README.md           # Project documentation
+│   ├── index.html       # Web UI
+│   ├── style.css        # Styling & dark/light theme
+│   ├── script.js        # FormData upload, API integration & diagnostics rendering
+│   └── app.py           # Python HTTP API server (/health, /metrics, /analyze, /analyze-document)
+├── datasets/
+│   ├── metadata/        # Dataset metadata & LOINC 2.83 provenance
+│   ├── reference_data/  # Canonical CBC, Lipid, Diabetes, and KFT reference JSONs
+│   └── schema/          # Draft 2020-12 JSON schemas
+├── data/                # Runtime SQLite database (clinical_knowledge.db)
+├── docs/                # Clinical & dataset specification documentation
+├── scripts/             # Database seeding & Phase 2 schema/data validator
+├── tests/               # Automated unit, integration & clinical safety tests
+├── reports/             # Phase 1–4 audit and implementation reports
+├── requirements.txt     # Pinned Python runtime dependencies
+└── package.json         # Vite frontend configuration
 ```
-
----
-
-## 👨‍💻 Author
-
-**Ankit Nag**  
-B.Tech CSE (AI & ML)  
-VIT Bhopal University  
-- GitHub: [@ANKIT2006-sudo](https://github.com/ANKIT2006-sudo)  
-- Repository: [medical-report-analyser](https://github.com/ANKITT2006/medical-report-analyser)
-
----
-
-## ⭐ Support & Contributing
-
-Contributions, issues, and feature requests are welcome! Feel free to check the [issues page](https://github.com/ANKITT2006/medical-report-analyser/issues) if you would like to contribute.
-
-If you found this project helpful, please give it a ⭐️!

@@ -49,13 +49,15 @@ _ALLOWED_CONTEXT_FIELDS = {
     "gender",
     "age",
     "age_years",
-    "category",
     "pregnancy_status",
     "is_pregnant",
     "gestational_age_weeks",
     "gestational_trimester",
     "institutional_context",
 }
+
+MIN_SUPPORTED_AGE_YEARS = 18.0
+MAX_SUPPORTED_AGE_YEARS = 120.0
 
 # Ensure database exists and is seeded
 repository = SQLClinicalRepository(db_path=DB_PATH)
@@ -68,17 +70,55 @@ engine = DiagnosticEngine(repository=repository)
 normalizer = ObservationNormalizer(repository=repository)
 
 
-def _parse_age_value(raw_age: Optional[str]) -> Optional[float]:
-    """Converts numeric age string to float; leaves categorical strings (e.g. 'adult') as None."""
+def parse_and_validate_age(raw_age: Any) -> Tuple[Optional[float], Optional[Tuple[int, str, str]]]:
+    """
+    Validates patient age in years against the supported adult contract (18-120).
+    - None or empty string -> (None, None) (missing age, never silently defaulted)
+    - Non-numeric / boolean / NaN / Inf -> (None, (400, 'INVALID_AGE', ...))
+    - Outside [18, 120] -> (None, (400, 'AGE_OUT_OF_SUPPORTED_RANGE', ...))
+    """
     if raw_age is None:
-        return None
+        return None, None
+    if isinstance(raw_age, bool):
+        return None, (400, "INVALID_AGE", "Patient age must be a numeric value in years (18-120).")
     s = str(raw_age).strip()
+    if not s:
+        return None, None
+    try:
+        val = float(s)
+    except ValueError:
+        return None, (400, "INVALID_AGE", f"Invalid non-numeric patient age '{s}'. Expected numeric years (18-120).")
+    if val != val or val in (float("inf"), float("-inf")):
+        return None, (400, "INVALID_AGE", "Patient age must be a finite numeric value in years (18-120).")
+    if val < MIN_SUPPORTED_AGE_YEARS or val > MAX_SUPPORTED_AGE_YEARS:
+        return None, (
+            400,
+            "AGE_OUT_OF_SUPPORTED_RANGE",
+            f"Patient age {val:g} is outside the supported adult range (18-120 years).",
+        )
+    return val, None
+
+
+def _parse_age_value(raw_age: Optional[str]) -> Optional[float]:
+    """Backward-compatible wrapper returning numeric age or None if invalid/missing."""
+    val, err = parse_and_validate_age(raw_age)
+    return None if err is not None else val
+
+
+def _parse_gestational_weeks(raw_weeks: Optional[str]) -> Optional[float]:
+    """Parses gestational age in weeks to float without applying adult 18-120 bounds."""
+    if raw_weeks is None:
+        return None
+    s = str(raw_weeks).strip()
     if not s:
         return None
     try:
-        return float(s)
+        val = float(s)
     except ValueError:
         return None
+    if val != val or val in (float("inf"), float("-inf")):
+        return None
+    return val
 
 
 def _parse_optional_int(raw_val: Optional[str]) -> Optional[int]:
@@ -173,6 +213,30 @@ def process_document_upload(
     RawDocumentInput -> DocumentFormatDetector -> Appropriate Extractor
     -> ObservationNormalizer -> Phase 2 DiagnosticEngine -> Structured Response.
     """
+    raw_age_input = (
+        context_fields.get("age_years")
+        if context_fields.get("age_years") not in (None, "")
+        else context_fields.get("age")
+    )
+    age_val, age_err = parse_and_validate_age(raw_age_input)
+    if age_err is not None:
+        err_http, err_code, err_msg = age_err
+        return err_http, {
+            "status": "error",
+            "document_processing_status": DocumentProcessingStatus.EXTRACTION_FAILED.value,
+            "detected_format": DocumentFormat.UNDETECTED.value,
+            "extraction_status": ExtractionStatus.FAILED.value,
+            "extracted_observation_count": 0,
+            "eligible_observation_count": 0,
+            "normalization_statuses": {},
+            "normalized_observations": [],
+            "extraction_diagnostics": [],
+            "ingestion_diagnostics": [],
+            "clinical_report": None,
+            "clinical_findings": [],
+            "error": {"code": err_code, "message": err_msg},
+        }
+
     doc_input = RawDocumentInput(
         raw_content=file_bytes,
         original_filename=filename,
@@ -269,10 +333,9 @@ def process_document_upload(
 
     # 4. Phase 2 Clinical Evaluation (ONLY IngestionStatus.VALID observations enter)
     gender = context_fields.get("gender") or None
-    age_val = _parse_age_value(context_fields.get("age_years") or context_fields.get("age"))
     pregnancy_status = context_fields.get("pregnancy_status") or None
     is_pregnant = _parse_optional_bool(context_fields.get("is_pregnant"))
-    gest_weeks = _parse_age_value(context_fields.get("gestational_age_weeks"))
+    gest_weeks = _parse_gestational_weeks(context_fields.get("gestational_age_weeks"))
     gest_tri = _parse_optional_int(context_fields.get("gestational_trimester"))
     inst_ctx = context_fields.get("institutional_context") or None
 
@@ -389,7 +452,19 @@ class MedicalReportHandler(BaseHTTPRequestHandler):
                 data = json.loads(body.decode("utf-8"))
                 query = data.get("query") or data.get("report_text") or ""
                 gender = data.get("gender") or None
-                age_val = _parse_age_value(data.get("age_years") or data.get("age"))
+                raw_age_input = (
+                    data.get("age_years")
+                    if data.get("age_years") not in (None, "")
+                    else data.get("age")
+                )
+                age_val, age_err = parse_and_validate_age(raw_age_input)
+                if age_err is not None:
+                    err_http, err_code, err_msg = age_err
+                    self._send_json(
+                        err_http,
+                        {"status": "error", "error": {"code": err_code, "message": err_msg}, "message": err_msg},
+                    )
+                    return
 
                 # Core execution via database-backed diagnostic engine
                 analysis_report = engine.analyze_report(

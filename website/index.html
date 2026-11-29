@@ -236,23 +236,8 @@
                                 </select>
                             </div>
                             <div class="context-group">
-                                <label for="patient-age"><i class="fa-solid fa-cake-candles"></i> Age Group</label>
-                                <select id="patient-age" class="form-select">
-                                    <option value="adult" selected>Adult (18-64 yrs)</option>
-                                    <option value="senior">Senior (65+ yrs)</option>
-                                    <option value="young">Young Adult (12-17 yrs)</option>
-                                </select>
-                            </div>
-                            <div class="context-group">
-                                <label for="report-category"><i class="fa-solid fa-tag"></i> Panel Type</label>
-                                <select id="report-category" class="form-select">
-                                    <option value="auto" selected>Auto-Detect Biomarkers</option>
-                                    <option value="cbc">Complete Blood Count (CBC)</option>
-                                    <option value="lipid">Lipid & Cardiovascular Panel</option>
-                                    <option value="metabolic">Metabolic & Diabetes Panel</option>
-                                    <option value="renal">Kidney Function (KFT/RFT)</option>
-                                    <option value="liver">Liver Function (LFT)</option>
-                                </select>
+                                <label for="patient-age"><i class="fa-solid fa-cake-candles"></i> Age (Years, 18–120)</label>
+                                <input type="number" id="patient-age" class="form-select" min="18" max="120" step="1" placeholder="Optional (18–120)">
                             </div>
                         </div>
 
@@ -325,7 +310,7 @@ WBC Count: 8,400 /uL"></textarea>
                                 <i class="fa-solid fa-notes-medical"></i>
                             </div>
                             <h3>Awaiting Medical Data</h3>
-                            <p>Select a sample case or paste your report on the left, then click <strong>"Analyze Medical Report with AI"</strong> to view clinical insights.</p>
+                            <p>Paste your lab report or upload a document on the left, then click <strong>"Analyze Medical Report with AI"</strong> to view clinical insights.</p>
                             <div class="quick-tips">
                                 <div class="tip-item"><i class="fa-solid fa-check"></i> Auto-identifies 40+ medical parameters</div>
                                 <div class="tip-item"><i class="fa-solid fa-check"></i> Visualizes out-of-range biomarkers</div>
@@ -579,7 +564,7 @@ WBC Count: 8,400 /uL"></textarea>
                     <div class="feature-card glass-card">
                         <div class="feature-icon icon-primary"><i class="fa-solid fa-microscope"></i></div>
                         <h3>Multi-Panel Biomarker Engine</h3>
-                        <p>Automatic detection and classification for CBC hematology, lipid profiles, diabetes glycemia, kidney function, and liver enzymes.</p>
+                        <p>Automatic detection and classification for 20 canonical biomarkers across CBC hematology, lipid profiles, diabetes glycemia, and kidney function.</p>
                     </div>
 
                     <div class="feature-card glass-card">

@@ -196,8 +196,17 @@ function setupDropzone() {
 window.analyzeMedicalReport = async function() {
     const text = document.getElementById('report-text').value.trim();
     const gender = document.getElementById('patient-gender').value;
-    const age = document.getElementById('patient-age').value;
-    const category = document.getElementById('report-category').value;
+    const rawAge = document.getElementById('patient-age').value.trim();
+
+    let ageYears = null;
+    if (rawAge !== '') {
+        const parsedAge = Number(rawAge);
+        if (!Number.isFinite(parsedAge) || parsedAge < 18 || parsedAge > 120) {
+            renderErrorState('Invalid Patient Age', 'Please enter a valid numeric adult age between 18 and 120 years, or leave the field blank.');
+            return;
+        }
+        ageYears = parsedAge;
+    }
 
     const isFileMode = activeInputTab === 'file' && selectedUploadFile !== null;
     if (!isFileMode && !text) {
@@ -221,18 +230,23 @@ window.analyzeMedicalReport = async function() {
             const formData = new FormData();
             formData.append('file', selectedUploadFile);
             formData.append('gender', gender);
-            formData.append('age', age);
-            formData.append('category', category);
+            if (ageYears !== null) {
+                formData.append('age_years', String(ageYears));
+            }
 
             response = await fetch('http://127.0.0.1:5000/analyze-document', {
                 method: 'POST',
                 body: formData
             });
         } else {
+            const reqPayload = { query: text, gender };
+            if (ageYears !== null) {
+                reqPayload.age_years = ageYears;
+            }
             response = await fetch('http://127.0.0.1:5000/analyze', {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ query: text, gender, age, category })
+                body: JSON.stringify(reqPayload)
             });
         }
 
