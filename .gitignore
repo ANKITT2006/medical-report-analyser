@@ -1,7 +1,23 @@
+# Python environments & caches
+.venv/
+__pycache__/
+*.py[cod]
+*.pyc
+.pytest_cache/
+
+# Node / Vite frontend dependencies & builds
 node_modules/
 dist/
 website/dist/
-__pycache__/
-*.pyc
-.DS_Store
+
+# Environment secrets & local logs
+.env
+.env.*
 *.log
+.DS_Store
+
+# Local migration backups
+/migration-conflicts/
+
+# Local migration backups
+/migration-conflicts/

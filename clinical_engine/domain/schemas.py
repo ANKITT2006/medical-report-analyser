@@ -463,7 +463,7 @@ try:
 
     class AnalysisReport(BaseModel):
         status: str
-        health_score: int
+        health_score: Optional[int] = None
         risk_level: str
         risk_description: str
         total_metrics: int
@@ -939,7 +939,7 @@ except ImportError:
     @dataclass
     class AnalysisReport:
         status: str
-        health_score: int
+        health_score: Optional[int]
         risk_level: str
         risk_description: str
         total_metrics: int

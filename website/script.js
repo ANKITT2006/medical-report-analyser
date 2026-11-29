@@ -8,6 +8,9 @@
 let currentAnalysis = null;
 let currentFilter = 'all';
 let isBackendConnected = false;
+let selectedUploadFile = null;
+let activeInputTab = 'text';
+const MAX_UPLOAD_BYTES = 10 * 1024 * 1024;
 
 // Dynamic Biomarker Cache populated from database/server
 let dynamicBiomarkers = [];
@@ -83,6 +86,7 @@ async function loadRegisteredMetrics() {
 
 // Input Tabs Switcher
 window.switchInputTab = function(tabName) {
+    activeInputTab = tabName;
     const btnText = document.getElementById('tab-btn-text');
     const btnFile = document.getElementById('tab-btn-file');
     const contentText = document.getElementById('text-input-container');
@@ -116,12 +120,19 @@ window.switchResultTab = function(tabId, element) {
 // Clear Report Input
 window.clearReportInput = function() {
     document.getElementById('report-text').value = '';
+    selectedUploadFile = null;
+    const fileInput = document.getElementById('file-input');
+    if (fileInput) fileInput.value = '';
+    const fileInfo = document.getElementById('selected-file-info');
+    if (fileInfo) fileInfo.classList.add('hidden');
     showToast('Input cleared');
 };
 
 // Reset Analyser
 window.resetAnalyser = function() {
     document.getElementById('result-state').classList.add('hidden');
+    const errorState = document.getElementById('error-state');
+    if (errorState) errorState.classList.add('hidden');
     document.getElementById('empty-state').classList.remove('hidden');
     document.getElementById('analyser').scrollIntoView({ behavior: 'smooth' });
     showToast('Ready for new report');
@@ -163,17 +174,21 @@ function setupDropzone() {
     });
 
     function handleUploadedFile(file) {
+        if (file.size > MAX_UPLOAD_BYTES) {
+            selectedUploadFile = null;
+            fileInput.value = '';
+            fileInfo.classList.add('hidden');
+            renderErrorState('File Too Large', 'Uploaded document exceeds the 10 MB size limit.');
+            showToast('File exceeds 10 MB limit.');
+            return;
+        }
+
+        selectedUploadFile = file;
         fileNameSpan.textContent = file.name;
         fileSizeSpan.textContent = `(${(file.size / 1024).toFixed(1)} KB)`;
         fileInfo.classList.remove('hidden');
-
-        const reader = new FileReader();
-        reader.onload = (event) => {
-            document.getElementById('report-text').value = event.target.result;
-            switchInputTab('text');
-            showToast(`Loaded ${file.name}`);
-        };
-        reader.readAsText(file);
+        switchInputTab('file');
+        showToast(`Selected ${file.name} for document analysis`);
     }
 }
 
@@ -184,41 +199,65 @@ window.analyzeMedicalReport = async function() {
     const age = document.getElementById('patient-age').value;
     const category = document.getElementById('report-category').value;
 
-    if (!text) {
-        showToast('Please paste report data or attach a file to analyze.');
+    const isFileMode = activeInputTab === 'file' && selectedUploadFile !== null;
+    if (!isFileMode && !text) {
+        showToast(activeInputTab === 'file' ? 'Please attach a document file to analyze.' : 'Please paste report data or attach a file to analyze.');
         return;
     }
 
     const emptyState = document.getElementById('empty-state');
     const loadingState = document.getElementById('loading-state');
     const resultState = document.getElementById('result-state');
+    const errorState = document.getElementById('error-state');
 
     emptyState.classList.add('hidden');
     resultState.classList.add('hidden');
+    if (errorState) errorState.classList.add('hidden');
     loadingState.classList.remove('hidden');
 
     try {
-        // Attempt execution through live schema-driven database API
-        const response = await fetch('http://127.0.0.1:5000/analyze', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ query: text, gender, age, category })
-        });
+        let response;
+        if (isFileMode) {
+            const formData = new FormData();
+            formData.append('file', selectedUploadFile);
+            formData.append('gender', gender);
+            formData.append('age', age);
+            formData.append('category', category);
 
-        if (response.ok) {
-            const reportData = await response.json();
-            currentAnalysis = mapBackendResponseToClientModel(reportData);
-            renderAnalysisResults(currentAnalysis);
+            response = await fetch('http://127.0.0.1:5000/analyze-document', {
+                method: 'POST',
+                body: formData
+            });
+        } else {
+            response = await fetch('http://127.0.0.1:5000/analyze', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ query: text, gender, age, category })
+            });
+        }
+
+        const payload = await response.json().catch(() => ({}));
+        if (!response.ok) {
+            const errorMsg = (payload.error && payload.error.message)
+                ? payload.error.message
+                : (typeof payload.error === 'string' ? payload.error : `Request failed with HTTP ${response.status}.`);
+            renderErrorState('Document Analysis Rejected', errorMsg);
             return;
         }
-    } catch (err) {
-        console.warn('Backend API connection unavailable, parsing locally via client tokenizer:', err);
-    }
 
-    // Dynamic Client-side tokenization if backend offline
-    const clientReport = executeClientSideTokenizer(text);
-    currentAnalysis = clientReport;
-    renderAnalysisResults(currentAnalysis);
+        if (isFileMode || payload.clinical_report !== undefined) {
+            currentAnalysis = mapDocumentResponseToClientModel(payload);
+        } else {
+            currentAnalysis = mapBackendResponseToClientModel(payload);
+        }
+        renderAnalysisResults(currentAnalysis);
+    } catch (err) {
+        console.error('Backend API connection unavailable:', err);
+        renderErrorState(
+            'Backend Service Unavailable',
+            'Unable to reach the MediPulse Python backend at http://127.0.0.1:5000. Please start website/app.py and retry.'
+        );
+    }
 };
 
 // Map normalized Backend AnalysisReport schema to UI ViewModel
@@ -252,9 +291,22 @@ function mapBackendResponseToClientModel(data) {
     let riskClass = 'badge-normal';
     if (data.critical_metrics > 0 || data.risk_level === 'High') {
         riskClass = 'badge-danger';
-    } else if (data.abnormal_metrics > 0 || data.risk_level === 'Medium') {
+    } else if (data.abnormal_metrics > 0 || data.risk_level === 'Medium' || data.risk_level === 'Inconclusive') {
         riskClass = 'badge-warning';
     }
+
+    const legacyIngestionDiags = (data.findings || [])
+        .filter(f => f.status === 'Unknown Metric' || f.status === 'Inconclusive')
+        .map(f => ({
+            category: 'Ingestion',
+            code: f.status === 'Unknown Metric' ? 'UNKNOWN_BIOMARKER' : 'INCONCLUSIVE',
+            label: f.biomarker_name || 'Unknown',
+            valueText: f.detected_value !== null && f.detected_value !== undefined ? String(f.detected_value) : null,
+            unit: (f.unit && f.unit !== 'N/A') ? f.unit : null,
+            explanation: f.clinical_note || 'Observation could not be clinically evaluated.',
+            severity: 'warning',
+            location: null
+        }));
 
     return {
         detectedBiomarkers: findings,
@@ -262,7 +314,7 @@ function mapBackendResponseToClientModel(data) {
         normalCount: data.normal_metrics,
         abnormalCount: data.abnormal_metrics,
         criticalCount: data.critical_metrics,
-        score: data.health_score,
+        score: (data.health_score !== null && data.health_score !== undefined) ? data.health_score : '--',
         riskText: data.risk_description || data.risk_level,
         riskClass: riskClass,
         narrative: data.clinical_narrative,
@@ -271,65 +323,200 @@ function mapBackendResponseToClientModel(data) {
             activity: data.activity_recommendations || [],
             avoid: data.contraindications_to_avoid || []
         },
-        doctorQuestions: data.physician_escalations || []
+        doctorQuestions: data.physician_escalations || [],
+        documentMeta: {
+            format: 'TEXT',
+            processingStatus: data.status === 'inconclusive' ? 'INCONCLUSIVE' : 'EVALUATED',
+            extractionStatus: 'SUCCESS',
+            validCount: Math.max(0, (data.normal_metrics || 0) + (data.abnormal_metrics || 0)),
+            ineligibleCount: data.inconclusive_metrics || 0,
+            extractionDiagnostics: [],
+            ingestionDiagnostics: legacyIngestionDiags
+        }
     };
 }
 
-// Zero-heuristic client-side tokenizer fallback
-function executeClientSideTokenizer(rawText) {
-    const lines = rawText.split('\n');
-    const pattern = /([A-Za-z0-9_\s\(\)\/\-\.]{2,40}?)\s*[:=\-]\s*([0-9]+(?:,[0-9]{3})*(?:\.[0-9]+)?)\s*([A-Za-z\/%µu\^0-9]+)?/i;
-    const findings = [];
+function formatSourceLocation(loc) {
+    if (!loc || typeof loc !== 'object') return null;
+    const parts = [];
+    if (loc.page_number !== null && loc.page_number !== undefined) parts.push(`Page ${loc.page_number}`);
+    if (loc.line_number !== null && loc.line_number !== undefined) parts.push(`Line ${loc.line_number}`);
+    if (loc.row_number !== null && loc.row_number !== undefined) parts.push(`Row ${loc.row_number}`);
+    return parts.length > 0 ? parts.join(', ') : null;
+}
 
-    for (const line of lines) {
-        const match = line.match(pattern);
-        if (match) {
-            const rawLabel = match[1].trim();
-            const val = parseFloat(match[2].replace(/,/g, ''));
-            const unit = match[3] ? match[3].trim() : '';
+function mapDocumentResponseToClientModel(envelope) {
+    const baseModel = envelope.clinical_report
+        ? mapBackendResponseToClientModel(envelope.clinical_report)
+        : {
+            detectedBiomarkers: [],
+            totalCount: 0,
+            normalCount: 0,
+            abnormalCount: 0,
+            criticalCount: 0,
+            score: '--',
+            riskText: 'No Eligible Clinical Observations',
+            riskClass: 'badge-warning',
+            narrative: 'No observations met the clinical ingestion validation threshold (IngestionStatus.VALID). Review the extraction and ingestion diagnostics below.',
+            recommendations: { diet: [], activity: [], avoid: [] },
+            doctorQuestions: []
+        };
 
-            findings.push({
-                name: rawLabel,
-                value: val,
-                unit: unit,
-                rangeText: 'Connect backend for DB reference interval',
-                gaugePercent: 50,
-                status: 'Unverified (Backend Offline)',
-                statusClass: 'badge-normal',
-                isAbnormal: false,
-                isCritical: false,
-                description: 'Extracted observation token pending database verification.',
-                category: 'General'
-            });
-        }
+    const extractionDiagnostics = (envelope.extraction_diagnostics || []).map(d => ({
+        category: 'Extraction',
+        code: d.diagnostic_code || 'EXTRACTION_DIAGNOSTIC',
+        label: null,
+        valueText: null,
+        unit: null,
+        explanation: d.diagnostic_message || '',
+        severity: (d.severity || 'warning').toLowerCase(),
+        location: formatSourceLocation(d.source_location)
+    }));
+
+    if (extractionDiagnostics.length === 0 && envelope.error && envelope.error.message) {
+        extractionDiagnostics.push({
+            category: 'Extraction',
+            code: envelope.error.code || 'EXTRACTION_ERROR',
+            label: null,
+            valueText: null,
+            unit: null,
+            explanation: envelope.error.message,
+            severity: 'error',
+            location: null
+        });
     }
 
-    return {
-        detectedBiomarkers: findings,
-        totalCount: findings.length,
-        normalCount: findings.length,
-        abnormalCount: 0,
-        criticalCount: 0,
-        score: 100,
-        riskText: 'Analysis Pending Database Ingestion',
-        riskClass: 'badge-normal',
-        narrative: `Extracted ${findings.length} biomarker observations from report text. Start backend service to verify against dynamic clinical reference database.`,
-        recommendations: {
-            diet: ['Ensure backend database service is running for protocol recommendations.'],
-            activity: ['Maintain routine physical activity.'],
-            avoid: ['Consult primary care provider regarding unverified observations.']
-        },
-        doctorQuestions: ['Review extracted report values with your physician.']
+    const ingestionDiagnostics = (envelope.ingestion_diagnostics || []).map(d => ({
+        category: 'Ingestion',
+        code: d.ingestion_status || 'REJECTED',
+        label: d.raw_label || 'Observation',
+        valueText: d.original_value_text !== null && d.original_value_text !== undefined ? String(d.original_value_text) : null,
+        unit: d.original_unit || null,
+        explanation: d.reason || '',
+        severity: 'warning',
+        location: formatSourceLocation(d.source_location)
+    }));
+
+    const eligibleCount = envelope.eligible_observation_count || 0;
+    const extractedCount = envelope.extracted_observation_count || 0;
+    baseModel.documentMeta = {
+        format: envelope.detected_format || 'unknown',
+        processingStatus: envelope.document_processing_status || 'unknown',
+        extractionStatus: envelope.extraction_status || 'unknown',
+        validCount: eligibleCount,
+        ineligibleCount: Math.max(0, extractedCount - eligibleCount),
+        extractionDiagnostics,
+        ingestionDiagnostics
     };
+
+    return baseModel;
+}
+
+function renderErrorState(title, message) {
+    const emptyState = document.getElementById('empty-state');
+    const loadingState = document.getElementById('loading-state');
+    const resultState = document.getElementById('result-state');
+    const errorState = document.getElementById('error-state');
+
+    if (emptyState) emptyState.classList.add('hidden');
+    if (loadingState) loadingState.classList.add('hidden');
+    if (resultState) resultState.classList.add('hidden');
+    if (errorState) {
+        document.getElementById('error-state-title').textContent = title;
+        document.getElementById('error-state-message').textContent = message;
+        errorState.classList.remove('hidden');
+    }
+    showToast(message);
+}
+
+function renderDiagnosticItems(containerEl, items) {
+    containerEl.innerHTML = '';
+    items.forEach(item => {
+        const card = document.createElement('div');
+        card.className = 'diagnostic-item';
+
+        const catClass = item.category === 'Extraction' ? 'diag-cat-extraction' : 'diag-cat-ingestion';
+        const sev = (item.severity || 'warning').toLowerCase();
+        const sevClass = sev === 'error' ? 'diag-severity-error' : (sev === 'info' ? 'diag-severity-info' : 'diag-severity-warning');
+
+        const metaParts = [];
+        if (item.label) metaParts.push(`<span><strong>Label:</strong> ${escapeHtml(item.label)}</span>`);
+        if (item.valueText !== null && item.valueText !== undefined) {
+            const valStr = item.unit ? `${item.valueText} ${item.unit}` : `${item.valueText}`;
+            metaParts.push(`<span><strong>Extracted value:</strong> ${escapeHtml(valStr)}</span>`);
+        }
+        if (item.location) metaParts.push(`<span><strong>Location:</strong> ${escapeHtml(item.location)}</span>`);
+
+        card.innerHTML = `
+            <div class="diagnostic-item-top">
+                <span class="diag-badge ${catClass}">${escapeHtml(item.category)}</span>
+                <span class="diag-badge ${sevClass}">${escapeHtml(sev)}</span>
+                <span class="diag-code">${escapeHtml(item.code)}</span>
+            </div>
+            ${metaParts.length > 0 ? `<div class="diag-meta-row">${metaParts.join('')}</div>` : ''}
+            <p class="diag-explanation">${escapeHtml(item.explanation)}</p>
+        `;
+        containerEl.appendChild(card);
+    });
 }
 
 // DOM Rendering
 function renderAnalysisResults(analysis) {
     const loadingState = document.getElementById('loading-state');
     const resultState = document.getElementById('result-state');
+    const errorState = document.getElementById('error-state');
 
     loadingState.classList.add('hidden');
+    if (errorState) errorState.classList.add('hidden');
     resultState.classList.remove('hidden');
+
+    const diagPanel = document.getElementById('diagnostics-panel');
+    if (diagPanel) {
+        const meta = analysis.documentMeta || {
+            format: 'TEXT',
+            processingStatus: 'EVALUATED',
+            extractionStatus: 'SUCCESS',
+            validCount: analysis.totalCount || 0,
+            ineligibleCount: 0,
+            extractionDiagnostics: [],
+            ingestionDiagnostics: []
+        };
+        diagPanel.classList.remove('hidden');
+
+        const badge = document.getElementById('diag-status-badge');
+        badge.textContent = meta.processingStatus;
+        badge.className = `risk-badge ${meta.validCount > 0 && meta.ineligibleCount === 0 ? 'badge-normal' : 'badge-warning'}`;
+
+        document.getElementById('diag-summary-text').textContent =
+            `Format: ${String(meta.format).toUpperCase()} | Extraction: ${meta.extractionStatus} | Eligible: ${meta.validCount} | Ineligible/Rejected: ${meta.ineligibleCount}`;
+
+        const extList = meta.extractionDiagnostics || [];
+        const ingList = meta.ingestionDiagnostics || [];
+
+        const extSection = document.getElementById('extraction-diagnostics-section');
+        const ingSection = document.getElementById('ingestion-diagnostics-section');
+        const emptyDiagState = document.getElementById('diagnostics-empty-state');
+
+        if (extList.length > 0) {
+            extSection.classList.remove('hidden');
+            renderDiagnosticItems(document.getElementById('extraction-diagnostics-list'), extList);
+        } else {
+            extSection.classList.add('hidden');
+        }
+
+        if (ingList.length > 0) {
+            ingSection.classList.remove('hidden');
+            renderDiagnosticItems(document.getElementById('ingestion-diagnostics-list'), ingList);
+        } else {
+            ingSection.classList.add('hidden');
+        }
+
+        if (extList.length === 0 && ingList.length === 0) {
+            emptyDiagState.classList.remove('hidden');
+        } else {
+            emptyDiagState.classList.add('hidden');
+        }
+    }
 
     document.getElementById('res-health-score').textContent = analysis.score;
     document.getElementById('res-total-markers').textContent = analysis.totalCount;

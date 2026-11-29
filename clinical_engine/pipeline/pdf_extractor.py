@@ -8,9 +8,11 @@ and emits explicit diagnostics for scanned/encrypted/corrupted/oversized PDFs.
 """
 
 import io
+import math
 from typing import Any, List, Optional, Set, Tuple
 
 import pdfplumber
+import pypdfium2 as pdfium
 from pdfminer.pdfdocument import PDFEncryptionError, PDFPasswordIncorrect
 from pdfminer.pdfparser import PDFSyntaxError
 
@@ -24,7 +26,11 @@ from clinical_engine.domain.schemas import (
     RawObservation,
     SourceLocation,
 )
-from clinical_engine.pipeline.document_detector import DocumentFormatDetector
+from clinical_engine.pipeline.document_detector import (
+    DocumentFormatDetector,
+    MAX_IMAGE_PIXELS_LIMIT,
+)
+from clinical_engine.pipeline.ocr_extractor import ImageOCRExtractor, MIN_OCR_CONFIDENCE
 from clinical_engine.pipeline.parser import CompositeReportExtractor
 
 # Maximum PDF page limit enforced without silent truncation
@@ -32,6 +38,9 @@ MAX_PDF_PAGES: int = 50
 
 # Minimum non-whitespace characters on an image-containing page before flagging OCR required
 MIN_TEXT_CHARS_FOR_NON_SCANNED: int = 20
+
+# Default rendering scale for scanned PDF pages (~144 DPI at 72pt base), memory-bounded
+SCANNED_PAGE_RENDER_SCALE: float = 2.0
 
 
 class PDFTextExtractor:
@@ -149,10 +158,14 @@ class PDFTextExtractor:
 
                 for page_num, page in enumerate(pdf.pages, start=1):
                     try:
-                        page_obs, page_diags, is_scanned = cls._extract_single_page(page, page_num)
+                        page_obs, page_diags, is_scanned_failed = cls._extract_single_page(
+                            page=page,
+                            page_num=page_num,
+                            raw_pdf_bytes=raw_bytes,
+                        )
                         all_observations.extend(page_obs)
                         all_diagnostics.extend(page_diags)
-                        if is_scanned:
+                        if is_scanned_failed:
                             scanned_pages_detected += 1
                     except Exception as exc:
                         failed_pages += 1
@@ -244,11 +257,14 @@ class PDFTextExtractor:
         cls,
         page: Any,
         page_num: int,
+        raw_pdf_bytes: Optional[bytes] = None,
     ) -> Tuple[List[RawObservation], List[ExtractionDiagnostic], bool]:
         """
         Extracts observations and diagnostics from one pdfplumber page.
         Runs table extraction first, then layout-preserving text extraction,
         preventing duplicate observations on the same page.
+        If a page is scanned/image-only, renders that page via pypdfium2 and
+        routes it through ImageOCRExtractor.
         """
         page_obs: List[RawObservation] = []
         page_diags: List[ExtractionDiagnostic] = []
@@ -297,13 +313,23 @@ class PDFTextExtractor:
         non_ws_chars = len("".join(page_text.split()))
         has_images = bool(getattr(page, "images", None))
 
-        # Check for scanned / image-only page
+        # Check for scanned / image-only page -> render and OCR only this page
         if non_ws_chars < MIN_TEXT_CHARS_FOR_NON_SCANNED and has_images and not page_obs:
+            if raw_pdf_bytes is not None:
+                ocr_obs, ocr_diags, ocr_succeeded = cls._ocr_scanned_pdf_page(
+                    raw_pdf_bytes=raw_pdf_bytes,
+                    page_num=page_num,
+                )
+                page_obs.extend(ocr_obs)
+                page_diags.extend(ocr_diags)
+                if ocr_succeeded:
+                    return page_obs, page_diags, False
+
             page_diags.append(ExtractionDiagnostic(
                 diagnostic_code="SCANNED_PAGE_OCR_REQUIRED",
                 diagnostic_message=(
                     f"Page {page_num} contains embedded image(s) with insufficient extractable "
-                    f"digital text ({non_ws_chars} non-whitespace characters). OCR is required."
+                    f"digital text ({non_ws_chars} non-whitespace characters) and OCR produced no valid observations."
                 ),
                 severity="ERROR",
                 source_location=SourceLocation(page_number=page_num),
@@ -328,6 +354,65 @@ class PDFTextExtractor:
                 page_diags.append(diag)
 
         return page_obs, page_diags, False
+
+    @classmethod
+    def _ocr_scanned_pdf_page(
+        cls,
+        raw_pdf_bytes: bytes,
+        page_num: int,
+    ) -> Tuple[List[RawObservation], List[ExtractionDiagnostic], bool]:
+        """
+        Renders a single scanned PDF page via pypdfium2 within memory/pixel bounds
+        and runs ImageOCRExtractor on the rendered image.
+        """
+        pdf_doc = None
+        pdf_page = None
+        bitmap = None
+        try:
+            pdf_doc = pdfium.PdfDocument(raw_pdf_bytes)
+            pdf_page = pdf_doc[page_num - 1]
+            page_w, page_h = pdf_page.get_size()
+            scale = SCANNED_PAGE_RENDER_SCALE
+            if page_w > 0 and page_h > 0:
+                est_pixels = (page_w * scale) * (page_h * scale)
+                if est_pixels > MAX_IMAGE_PIXELS_LIMIT:
+                    scale = max(0.5, math.sqrt(MAX_IMAGE_PIXELS_LIMIT / (page_w * page_h)) * 0.95)
+
+            bitmap = pdf_page.render(scale=scale)
+            pil_img = bitmap.to_pil()
+            ocr_res = ImageOCRExtractor.extract_from_pil_image(
+                pil_image=pil_img,
+                min_confidence=MIN_OCR_CONFIDENCE,
+                page_number=page_num,
+                detected_format=DocumentFormat.PDF,
+            )
+            return ocr_res.observations, ocr_res.diagnostics, bool(ocr_res.observations)
+        except Exception as exc:
+            diag = ExtractionDiagnostic(
+                diagnostic_code="SCANNED_PAGE_OCR_FAILED",
+                diagnostic_message=f"Failed to render or OCR PDF page {page_num}: {type(exc).__name__}.",
+                severity="ERROR",
+                source_location=SourceLocation(page_number=page_num),
+                raw_content=None,
+                strategy_name="PDF_TEXT_EXTRACTOR",
+            )
+            return [], [diag], False
+        finally:
+            if bitmap is not None and hasattr(bitmap, "close"):
+                try:
+                    bitmap.close()
+                except Exception:
+                    pass
+            if pdf_page is not None and hasattr(pdf_page, "close"):
+                try:
+                    pdf_page.close()
+                except Exception:
+                    pass
+            if pdf_doc is not None and hasattr(pdf_doc, "close"):
+                try:
+                    pdf_doc.close()
+                except Exception:
+                    pass
 
     @staticmethod
     def _observation_signature(obs: RawObservation) -> Tuple[str, str, str]:
