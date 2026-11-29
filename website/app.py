@@ -1,22 +1,61 @@
 """
 MediPulse AI — Decoupled Clinical Report Analyzer Backend Service.
-REST API service backed entirely by SQLClinicalRepository and DiagnosticEngine.
+REST API service backed by SQLClinicalRepository, Phase 3 Ingestion/Normalization
+(DocumentFormatDetector -> Extractors -> ObservationNormalizer), and Phase 2 DiagnosticEngine.
 Zero in-memory hardcoded ranges or static medical recommendations.
 """
 
 import json
 import os
 import sys
-from http.server import HTTPServer, BaseHTTPRequestHandler
+from email.parser import BytesParser
+from email.policy import default as email_default_policy
+from http.server import BaseHTTPRequestHandler, HTTPServer
+from typing import Any, Dict, List, Optional, Tuple
 
-# Add root directory to python path
-sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..")))
+# Add project root directory to python path
+sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..")))
 
-from clinical_engine.storage.repository import SQLClinicalRepository
+from clinical_engine.domain.schemas import (
+    DocumentFormat,
+    DocumentProcessingStatus,
+    ExtractionDiagnostic,
+    ExtractionResult,
+    ExtractionStatus,
+    IngestionStatus,
+    InputSourceType,
+    NormalizedObservation,
+    RawDocumentInput,
+)
+from clinical_engine.pipeline.document_detector import (
+    DocumentFormatDetector,
+    MAX_DOCUMENT_BYTES,
+)
 from clinical_engine.pipeline.engine import DiagnosticEngine
+from clinical_engine.pipeline.normalizer import ObservationNormalizer
+from clinical_engine.pipeline.ocr_extractor import ImageOCRExtractor
+from clinical_engine.pipeline.parser import CompositeReportExtractor
+from clinical_engine.pipeline.pdf_extractor import PDFTextExtractor
+from clinical_engine.storage.repository import SQLClinicalRepository
 
 PORT = 5000
-DB_PATH = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..", "data", "clinical_knowledge.db"))
+DB_PATH = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "data", "clinical_knowledge.db"))
+
+# Allow small multipart form-field overhead on top of 10 MB file cap
+MAX_MULTIPART_BODY_BYTES = MAX_DOCUMENT_BYTES + (256 * 1024)
+
+# Allowed patient-context form fields in /analyze-document
+_ALLOWED_CONTEXT_FIELDS = {
+    "gender",
+    "age",
+    "age_years",
+    "category",
+    "pregnancy_status",
+    "is_pregnant",
+    "gestational_age_weeks",
+    "gestational_trimester",
+    "institutional_context",
+}
 
 # Ensure database exists and is seeded
 repository = SQLClinicalRepository(db_path=DB_PATH)
@@ -26,12 +65,295 @@ if len(repository.list_all_metrics()) == 0:
         repository.bulk_load_dataset(seed_json)
 
 engine = DiagnosticEngine(repository=repository)
+normalizer = ObservationNormalizer(repository=repository)
+
+
+def _parse_age_value(raw_age: Optional[str]) -> Optional[float]:
+    """Converts numeric age string to float; leaves categorical strings (e.g. 'adult') as None."""
+    if raw_age is None:
+        return None
+    s = str(raw_age).strip()
+    if not s:
+        return None
+    try:
+        return float(s)
+    except ValueError:
+        return None
+
+
+def _parse_optional_int(raw_val: Optional[str]) -> Optional[int]:
+    if raw_val is None or not str(raw_val).strip():
+        return None
+    return int(str(raw_val).strip())
+
+
+def _parse_optional_bool(raw_val: Optional[str]) -> Optional[bool]:
+    if raw_val is None or not str(raw_val).strip():
+        return None
+    low = str(raw_val).strip().lower()
+    if low in ("true", "1", "yes"):
+        return True
+    if low in ("false", "0", "no"):
+        return False
+    return None
+
+
+def parse_multipart_upload(
+    content_type: str,
+    body: bytes,
+) -> Tuple[Optional[bytes], Optional[str], Optional[str], Dict[str, str], Optional[Tuple[int, str, str]]]:
+    """
+    Parses a multipart/form-data request body without writing to disk.
+    Enforces:
+    - Valid multipart/form-data Content-Type with boundary.
+    - Exactly one file part (rejects missing file or duplicate file fields).
+    - Rejects unexpected payload fields.
+    Returns: (file_bytes, filename, declared_mime, context_fields, error_tuple)
+    where error_tuple is (http_status, error_code, error_message) or None.
+    """
+    if not content_type or "multipart/form-data" not in content_type.lower() or "boundary=" not in content_type.lower():
+        return None, None, None, {}, (400, "INVALID_MULTIPART_REQUEST", "Expected multipart/form-data with boundary.")
+
+    header_block = f"Content-Type: {content_type}\r\nMIME-Version: 1.0\r\n\r\n".encode("latin-1", errors="replace")
+    try:
+        msg = BytesParser(policy=email_default_policy).parsebytes(header_block + body)
+    except Exception:
+        return None, None, None, {}, (400, "MALFORMED_MULTIPART_REQUEST", "Unable to parse multipart/form-data payload.")
+
+    if not msg.is_multipart():
+        return None, None, None, {}, (400, "MALFORMED_MULTIPART_REQUEST", "Payload is not a valid multipart message.")
+
+    file_parts: List[Tuple[bytes, Optional[str], Optional[str]]] = []
+    context_fields: Dict[str, str] = {}
+
+    for part in msg.iter_parts():
+        field_name = part.get_param("name", header="content-disposition")
+        filename = part.get_filename()
+        payload = part.get_payload(decode=True)
+        if payload is None:
+            payload = b""
+
+        # Treat any part with a filename OR field name 'file'/'document' as a file upload part
+        if filename is not None or field_name in ("file", "document"):
+            declared_mime = part.get_content_type()
+            file_parts.append((payload, filename, declared_mime))
+        elif field_name in _ALLOWED_CONTEXT_FIELDS:
+            charset = part.get_content_charset() or "utf-8"
+            context_fields[field_name] = payload.decode(charset, errors="replace").strip()
+        else:
+            return None, None, None, {}, (
+                400,
+                "UNEXPECTED_FORM_FIELD",
+                f"Unexpected form field '{field_name or 'unknown'}' in document upload.",
+            )
+
+    if len(file_parts) == 0:
+        return None, None, None, context_fields, (400, "MISSING_FILE", "No document file was provided in the upload.")
+    if len(file_parts) > 1:
+        return None, None, None, context_fields, (
+            400,
+            "DUPLICATE_FILE_FIELD",
+            "Multiple file fields detected; exactly one document per request is permitted.",
+        )
+
+    file_bytes, filename, declared_mime = file_parts[0]
+    return file_bytes, filename, declared_mime, context_fields, None
+
+
+def process_document_upload(
+    file_bytes: bytes,
+    filename: Optional[str],
+    declared_mime: Optional[str],
+    context_fields: Dict[str, str],
+    diag_engine: DiagnosticEngine = engine,
+    obs_normalizer: ObservationNormalizer = normalizer,
+) -> Tuple[int, Dict[str, Any]]:
+    """
+    Executes the full Step 3.4.4 pipeline without bypassing any stage:
+    RawDocumentInput -> DocumentFormatDetector -> Appropriate Extractor
+    -> ObservationNormalizer -> Phase 2 DiagnosticEngine -> Structured Response.
+    """
+    doc_input = RawDocumentInput(
+        raw_content=file_bytes,
+        original_filename=filename,
+        declared_mime_type=declared_mime,
+        input_source=InputSourceType.FILE_UPLOAD,
+    )
+
+    # 1. Binary format & size validation
+    det = DocumentFormatDetector.detect(doc_input)
+    detector_diags = [
+        d for d in det.diagnostics
+        if d.diagnostic_code != "PDF_CANDIDATE_NOT_STRUCTURALLY_VALIDATED"
+    ]
+
+    if not det.is_valid_for_ingestion or det.detected_format == DocumentFormat.UNSUPPORTED:
+        codes = {d.diagnostic_code for d in det.diagnostics}
+        http_status = 413 if "DOCUMENT_TOO_LARGE" in codes else 400
+        err_msg = det.diagnostics[0].diagnostic_message if det.diagnostics else "Unsupported or invalid document."
+        err_code = det.diagnostics[0].diagnostic_code if det.diagnostics else "UNSUPPORTED_DOCUMENT"
+        return http_status, {
+            "status": "error",
+            "document_processing_status": det.processing_status.value,
+            "detected_format": det.detected_format.value,
+            "extraction_status": ExtractionStatus.UNSUPPORTED.value if det.detected_format == DocumentFormat.UNSUPPORTED else ExtractionStatus.FAILED.value,
+            "extracted_observation_count": 0,
+            "eligible_observation_count": 0,
+            "normalization_statuses": {},
+            "normalized_observations": [],
+            "extraction_diagnostics": [d.to_dict() for d in det.diagnostics],
+            "ingestion_diagnostics": [],
+            "clinical_report": None,
+            "clinical_findings": [],
+            "error": {"code": err_code, "message": err_msg},
+        }
+
+    # 2. Deterministic dispatch to appropriate extractor
+    if det.detected_format in (DocumentFormat.PLAIN_TEXT, DocumentFormat.CSV, DocumentFormat.TSV):
+        extraction_result: ExtractionResult = CompositeReportExtractor.extract_result(
+            det.decoded_text or "",
+            document_format=det.detected_format,
+        )
+        # Merge detector mismatch warnings without duplicating
+        combined_diags = list(detector_diags) + list(extraction_result.diagnostics)
+        if extraction_result.observations and combined_diags:
+            merged_status = ExtractionStatus.PARTIAL_SUCCESS
+        else:
+            merged_status = extraction_result.extraction_status
+        extraction_result = ExtractionResult(
+            observations=extraction_result.observations,
+            diagnostics=combined_diags,
+            extraction_status=merged_status,
+            detected_format=det.detected_format,
+        )
+    elif det.detected_format == DocumentFormat.PDF:
+        extraction_result = PDFTextExtractor.extract_result(doc_input)
+    elif det.detected_format == DocumentFormat.IMAGE:
+        extraction_result = ImageOCRExtractor.extract_result(doc_input)
+    else:
+        return 400, {
+            "status": "error",
+            "document_processing_status": DocumentProcessingStatus.UNSUPPORTED_FORMAT.value,
+            "detected_format": det.detected_format.value,
+            "extraction_status": ExtractionStatus.UNSUPPORTED.value,
+            "extracted_observation_count": 0,
+            "eligible_observation_count": 0,
+            "normalization_statuses": {},
+            "normalized_observations": [],
+            "extraction_diagnostics": [d.to_dict() for d in detector_diags],
+            "ingestion_diagnostics": [],
+            "clinical_report": None,
+            "clinical_findings": [],
+            "error": {"code": "UNSUPPORTED_FORMAT", "message": f"Unsupported format: {det.detected_format.value}"},
+        }
+
+    # 3. Phase 3.3 Deterministic Normalization
+    normalized_list: List[NormalizedObservation] = obs_normalizer.normalize_observations(
+        extraction_result.observations
+    )
+
+    norm_status_counts: Dict[str, int] = {}
+    ingestion_diagnostics: List[Dict[str, Any]] = []
+    for n_obs in normalized_list:
+        st_val = n_obs.ingestion_status.value
+        norm_status_counts[st_val] = norm_status_counts.get(st_val, 0) + 1
+        if n_obs.ingestion_status != IngestionStatus.VALID:
+            ingestion_diagnostics.append({
+                "raw_label": n_obs.raw_label,
+                "original_value_text": n_obs.original_value_text,
+                "original_unit": n_obs.original_unit,
+                "ingestion_status": st_val,
+                "reason": n_obs.inconclusive_reason or f"Observation ineligible ({st_val}).",
+                "source_location": n_obs.source_location.to_dict() if n_obs.source_location else None,
+            })
+
+    # 4. Phase 2 Clinical Evaluation (ONLY IngestionStatus.VALID observations enter)
+    gender = context_fields.get("gender") or None
+    age_val = _parse_age_value(context_fields.get("age_years") or context_fields.get("age"))
+    pregnancy_status = context_fields.get("pregnancy_status") or None
+    is_pregnant = _parse_optional_bool(context_fields.get("is_pregnant"))
+    gest_weeks = _parse_age_value(context_fields.get("gestational_age_weeks"))
+    gest_tri = _parse_optional_int(context_fields.get("gestational_trimester"))
+    inst_ctx = context_fields.get("institutional_context") or None
+
+    eligible_count = norm_status_counts.get(IngestionStatus.VALID.value, 0)
+    clinical_report_dict: Optional[Dict[str, Any]] = None
+    clinical_findings: List[Dict[str, Any]] = []
+
+    if eligible_count > 0:
+        report = diag_engine.analyze_normalized_observations(
+            normalized_observations=normalized_list,
+            gender=gender,
+            age=age_val,
+            is_pregnant=is_pregnant,
+            institutional_context=inst_ctx,
+            pregnancy_status=pregnancy_status,
+            gestational_age_weeks=gest_weeks,
+            gestational_trimester=gest_tri,
+        )
+        clinical_report_dict = report.to_dict()
+        clinical_findings = clinical_report_dict.get("findings", [])
+
+    # Determine document_processing_status and overall status
+    if extraction_result.extraction_status == ExtractionStatus.FAILED:
+        doc_proc_status = DocumentProcessingStatus.EXTRACTION_FAILED
+        overall_status = "error"
+        http_code = 422
+        err_obj = {
+            "code": extraction_result.diagnostics[0].diagnostic_code if extraction_result.diagnostics else "EXTRACTION_FAILED",
+            "message": extraction_result.diagnostics[0].diagnostic_message if extraction_result.diagnostics else "Document extraction failed.",
+        }
+    elif extraction_result.extraction_status == ExtractionStatus.UNSUPPORTED:
+        doc_proc_status = DocumentProcessingStatus.UNSUPPORTED_FORMAT
+        overall_status = "error"
+        http_code = 400
+        err_obj = {
+            "code": "UNSUPPORTED_FORMAT",
+            "message": "Document format is not supported.",
+        }
+    else:
+        doc_proc_status = DocumentProcessingStatus.EXTRACTED
+        overall_status = (
+            "partial_success"
+            if (extraction_result.extraction_status == ExtractionStatus.PARTIAL_SUCCESS or ingestion_diagnostics)
+            else "success"
+        )
+        http_code = 200
+        err_obj = None
+
+    return http_code, {
+        "status": overall_status,
+        "document_processing_status": doc_proc_status.value,
+        "detected_format": extraction_result.detected_format.value,
+        "extraction_status": extraction_result.extraction_status.value,
+        "extracted_observation_count": len(extraction_result.observations),
+        "eligible_observation_count": eligible_count,
+        "normalization_statuses": norm_status_counts,
+        "normalized_observations": [n.to_dict() for n in normalized_list],
+        "extraction_diagnostics": [d.to_dict() for d in extraction_result.diagnostics],
+        "ingestion_diagnostics": ingestion_diagnostics,
+        "clinical_report": clinical_report_dict,
+        "clinical_findings": clinical_findings,
+        "error": err_obj,
+    }
+
 
 class MedicalReportHandler(BaseHTTPRequestHandler):
     def _send_cors_headers(self):
         self.send_header("Access-Control-Allow-Origin", "*")
         self.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
         self.send_header("Access-Control-Allow-Headers", "Content-Type")
+
+    def _send_json(self, status_code: int, payload: Dict[str, Any]):
+        self.send_response(status_code)
+        self.send_header("Content-Type", "application/json")
+        self._send_cors_headers()
+        self.end_headers()
+        self.wfile.write(json.dumps(payload).encode("utf-8"))
+
+    def log_message(self, format: str, *args: Any) -> None:
+        """Suppress sensitive request details in server logs."""
+        return
 
     def do_OPTIONS(self):
         self.send_response(200)
@@ -40,28 +362,18 @@ class MedicalReportHandler(BaseHTTPRequestHandler):
 
     def do_GET(self):
         if self.path == "/health":
-            self.send_response(200)
-            self.send_header("Content-Type", "application/json")
-            self._send_cors_headers()
-            self.end_headers()
             metric_count = len(repository.list_all_metrics())
             protocol_count = len(repository.list_all_protocols())
-            response = {
+            self._send_json(200, {
                 "status": "ok",
                 "service": "MediPulse Schema-Driven Clinical Engine",
                 "database_connected": True,
                 "registered_biomarkers": metric_count,
-                "active_clinical_protocols": protocol_count
-            }
-            self.wfile.write(json.dumps(response).encode("utf-8"))
+                "active_clinical_protocols": protocol_count,
+            })
         elif self.path == "/metrics":
-            # Endpoint exposing dynamic registered biomarkers to client
-            self.send_response(200)
-            self.send_header("Content-Type", "application/json")
-            self._send_cors_headers()
-            self.end_headers()
             metrics = [m.to_dict() for m in repository.list_all_metrics()]
-            self.wfile.write(json.dumps({"status": "success", "metrics": metrics}).encode("utf-8"))
+            self._send_json(200, {"status": "success", "metrics": metrics})
         else:
             self.send_response(404)
             self.end_headers()
@@ -69,34 +381,78 @@ class MedicalReportHandler(BaseHTTPRequestHandler):
     def do_POST(self):
         if self.path == "/analyze":
             content_length = int(self.headers.get("Content-Length", 0))
+            if content_length > MAX_DOCUMENT_BYTES:
+                self._send_json(413, {"status": "error", "message": "Payload exceeds maximum allowed size of 10 MB."})
+                return
             body = self.rfile.read(content_length)
             try:
                 data = json.loads(body.decode("utf-8"))
                 query = data.get("query") or data.get("report_text") or ""
-                gender = data.get("gender", "all")
-                age_group = data.get("age", "adult")
+                gender = data.get("gender") or None
+                age_val = _parse_age_value(data.get("age_years") or data.get("age"))
 
                 # Core execution via database-backed diagnostic engine
                 analysis_report = engine.analyze_report(
                     report_text=query,
                     gender=gender,
-                    age_group=age_group
+                    age=age_val,
                 )
-
-                self.send_response(200)
-                self.send_header("Content-Type", "application/json")
-                self._send_cors_headers()
-                self.end_headers()
-                self.wfile.write(json.dumps(analysis_report.to_dict()).encode("utf-8"))
+                self._send_json(200, analysis_report.to_dict())
             except Exception as e:
-                self.send_response(400)
-                self.send_header("Content-Type", "application/json")
-                self._send_cors_headers()
-                self.end_headers()
-                self.wfile.write(json.dumps({"status": "error", "message": str(e)}).encode("utf-8"))
+                self._send_json(400, {"status": "error", "message": f"Invalid request payload: {type(e).__name__}"})
+
+        elif self.path == "/analyze-document":
+            try:
+                content_length = int(self.headers.get("Content-Length", 0))
+            except ValueError:
+                self._send_json(400, {"status": "error", "error": {"code": "INVALID_CONTENT_LENGTH", "message": "Invalid Content-Length header."}})
+                return
+
+            if content_length <= 0:
+                self._send_json(400, {"status": "error", "error": {"code": "EMPTY_REQUEST", "message": "Request body is empty."}})
+                return
+
+            if content_length > MAX_MULTIPART_BODY_BYTES:
+                self._send_json(413, {
+                    "status": "error",
+                    "error": {"code": "DOCUMENT_TOO_LARGE", "message": "Uploaded payload exceeds maximum 10 MB limit."},
+                })
+                return
+
+            body = self.rfile.read(content_length)
+            content_type = self.headers.get("Content-Type", "")
+            file_bytes, filename, declared_mime, ctx_fields, parse_err = parse_multipart_upload(content_type, body)
+            if parse_err is not None:
+                err_http, err_code, err_msg = parse_err
+                self._send_json(err_http, {
+                    "status": "error",
+                    "document_processing_status": DocumentProcessingStatus.EXTRACTION_FAILED.value,
+                    "detected_format": DocumentFormat.UNDETECTED.value,
+                    "extraction_status": ExtractionStatus.FAILED.value,
+                    "extracted_observation_count": 0,
+                    "eligible_observation_count": 0,
+                    "normalization_statuses": {},
+                    "normalized_observations": [],
+                    "extraction_diagnostics": [],
+                    "ingestion_diagnostics": [],
+                    "clinical_report": None,
+                    "clinical_findings": [],
+                    "error": {"code": err_code, "message": err_msg},
+                })
+                return
+
+            http_code, response_payload = process_document_upload(
+                file_bytes=file_bytes or b"",
+                filename=filename,
+                declared_mime=declared_mime,
+                context_fields=ctx_fields,
+            )
+            self._send_json(http_code, response_payload)
+
         else:
             self.send_response(404)
             self.end_headers()
+
 
 def run(port=PORT):
     server_address = ("", port)
@@ -108,6 +464,7 @@ def run(port=PORT):
     except KeyboardInterrupt:
         pass
     httpd.server_close()
+
 
 if __name__ == "__main__":
     run()

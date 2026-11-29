@@ -1,4 +1,209 @@
-# MEDIPULSE AI — STEP 3.4.2 IMPLEMENTATION REPORT
+# MEDIPULSE AI — STEP 3.4.3
+## IMAGE OCR & SCANNED PDF EXTRACTION IMPLEMENTATION
+
+The following dependencies are installed and verified:
+
+- rapidocr==3.10.0
+- onnxruntime==1.32.0
+- opencv-python-headless==5.1.0.95
+- Pillow==13.0.0
+- pdfplumber==0.11.10
+- pypdfium2==5.15.2
+
+The actual OCR model sessions were verified to use CPUExecutionProvider only.
+
+Implement Step 3.4.3 now.
+
+Project root:
+
+`C:\Users\Ankit's_YOGA\Desktop\report_analyser\medical-report-analyser\`
+
+## 1. Inspect existing architecture
+
+Inspect:
+
+- `clinical_engine/pipeline/document_detector.py`
+- `clinical_engine/pipeline/pdf_extractor.py`
+- `clinical_engine/pipeline/parser.py`
+- `clinical_engine/domain/schemas.py`
+- `clinical_engine/pipeline/normalizer.py`
+- Existing document extraction tests.
+
+Reuse existing contracts and architecture.
+
+Do not duplicate schemas, detectors, parsers or normalization logic.
+
+## 2. Implement the OCR extractor
+
+Create:
+
+`clinical_engine/pipeline/ocr_extractor.py`
+
+Implement an `ImageOCRExtractor` using the installed RapidOCR package.
+
+Requirements:
+
+- Accept validated image content through existing document contracts.
+- Use Pillow for image decoding and preprocessing.
+- Correct EXIF orientation.
+- Handle RGB, grayscale and supported image modes safely.
+- Use the already-installed local RapidOCR models.
+- Explicitly configure CPUExecutionProvider.
+- Verify the actual ONNX sessions use CPUExecutionProvider only.
+- Do not use AzureExecutionProvider or remote OCR services.
+- Do not make network calls.
+- Preserve raw recognized text.
+- Preserve OCR detection confidence scores in the range [0.0, 1.0].
+- Preserve source filename and document ID.
+- Keep diagnostics separate from observations.
+
+## 3. OCR confidence gate
+
+Define a configurable setting:
+
+`MIN_OCR_CONFIDENCE = 0.85`
+
+This is a provisional technical extraction-quality threshold, NOT a clinical threshold or guarantee of OCR correctness.
+
+Requirements:
+
+- Preserve the actual OCR confidence score.
+- Observations below the configured threshold must never be represented as successfully parsed, trusted numeric observations.
+- Low-confidence output must produce an explicit `LOW_OCR_CONFIDENCE` diagnostic.
+- Preserve the raw OCR text and source location in the extraction result.
+- Never silently correct ambiguous characters such as O/0, l/1, or u/µ.
+- Do not invent confidence values.
+- If the confidence cannot be mapped reliably to the observation, do not mark that observation trusted.
+
+For observations composed from multiple OCR lines, use the lowest confidence among all source lines contributing to that observation.
+
+Do not average confidence values to conceal a weak source line.
+
+Document that 0.85 is provisional and requires future calibration against representative real-world documents.
+
+## 4. Route OCR through Phase 3.2
+
+Use the existing `CompositeReportExtractor`.
+
+Requirements:
+
+- Preserve recognized line order.
+- Preserve page and line locations.
+- Preserve exact raw text.
+- Attach `extraction_method="RAPIDOCR"`.
+- Attach actual extraction confidence to observations.
+- Keep OCR diagnostics separate from extracted observations.
+- Do not create artificial biomarker observations from headings, footers, logos or unrelated text.
+- If table structure cannot be reliably reconstructed from OCR bounding boxes, preserve text and emit a diagnostic instead of inventing rows or columns.
+
+## 5. Integrate scanned PDF page OCR
+
+Modify `clinical_engine/pipeline/pdf_extractor.py` only where necessary.
+
+When a PDF page is detected as scanned/image-only:
+
+1. Render that specific page using the already-installed pypdfium2 package.
+2. Keep the rendering memory-bounded.
+3. Pass the rendered image to the OCR extractor.
+4. Preserve the original PDF page number.
+5. Merge OCR observations and diagnostics with the existing PDF extraction result.
+6. Preserve successful digital text extraction from other pages.
+7. Return `PARTIAL_SUCCESS` when some pages succeed and others fail.
+8. Never silently return `SUCCESS_EMPTY` when a page requires OCR but OCR fails.
+
+Do not re-OCR pages that already contain usable digital text.
+
+## 6. Image and OCR safety
+
+- Reuse the existing 10 MB upload limit.
+- Reuse the existing 40-million-pixel image limit.
+- Reject malformed or unsupported image data.
+- Handle decompression-bomb warnings and errors.
+- Process pages/images individually to avoid excessive memory consumption.
+- Do not save original patient documents unnecessarily.
+- Do not log extracted patient information.
+- Do not send files or text to external services.
+
+## 7. Required tests
+
+Add focused tests covering:
+
+1. PNG OCR extraction.
+2. JPEG OCR extraction.
+3. EXIF orientation handling.
+4. Grayscale image handling.
+5. Actual confidence preservation.
+6. Low-confidence rejection and diagnostics.
+7. Multiple-line confidence aggregation.
+8. Ambiguous OCR character preservation.
+9. Parser integration through Phase 3.2.
+10. Source-location preservation.
+11. Scanned PDF page rendering and OCR integration.
+12. Correct original PDF page numbering.
+13. Mixed digital-text and scanned-page PDF.
+14. Partial success when one OCR page fails.
+15. OCR engine initialization failure.
+16. CPU-only execution provider enforcement.
+17. No network or remote OCR dependency.
+18. No invented observations or units.
+
+Use generic technical text fixtures and controlled mocks where needed. Do not create fabricated patient reports or medical reference values.
+
+## 8. Verification
+
+Run:
+
+`python -m unittest discover -v tests`
+
+Run:
+
+`python scripts/validate_phase_2.py`
+
+Run:
+
+`python -m pip check`
+
+Verify actual ONNX session providers after OCR inference.
+
+Report actual:
+- Test count.
+- Failures.
+- Errors.
+- Exit codes.
+- OCR confidence test results.
+- CPU execution provider evidence.
+
+## 9. Deliverable
+
+Create:
+
+`reports/phase_3_4_3_ocr_implementation_report.md`
+
+Include:
+- OCR architecture.
+- Image preprocessing.
+- Scanned PDF integration.
+- Confidence-gating behavior.
+- Source-location handling.
+- Error and diagnostic handling.
+- Files created and modified.
+- Test results.
+- Known limitations.
+- Remaining work.
+
+## STRICT RESTRICTIONS
+
+- Do not install or upgrade dependencies.
+- Do not download models.
+- Do not use external OCR APIs.
+- Do not modify frontend or backend routes.
+- Do not modify Phase 2 reference data, thresholds or conversion factors.
+- Do not modify Phase 3.3 normalization logic.
+- Do not change Phase 3.4.1 detector behavior.
+- Do not perform Git operations.
+- Do not start Step 3.4.4.
+
+Complete OCR extraction and scanned-PDF integration only.# MEDIPULSE AI — STEP 3.4.2 IMPLEMENTATION REPORT
 ## PDF TEXT EXTRACTION & PAGE-LEVEL SOURCE TRACKING
 
 **Date**: 2026-11-26  

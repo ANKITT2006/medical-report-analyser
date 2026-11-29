@@ -21,7 +21,9 @@ from clinical_engine.domain.schemas import (
     MetricStatus,
     SeverityLevel,
     PatientContext,
-    CriticalLimitType
+    CriticalLimitType,
+    NormalizedObservation,
+    IngestionStatus,
 )
 
 class DiagnosticEngine:
@@ -150,6 +152,23 @@ class DiagnosticEngine:
                 is_abnormal=False,
                 is_critical=False,
                 clinical_note="Non-numeric or inconclusive value parsed from report."
+            )
+
+        # Handle missing unit safely — never assume canonical standard unit
+        if not raw_unit or not str(raw_unit).strip():
+            return ClinicalFinding(
+                metric_id=metric_id,
+                biomarker_name=raw_label,
+                category="General",
+                detected_value=detected_val,
+                unit="N/A",
+                reference_range_text=f"{interval.min_normal} - {interval.max_normal} {standard_unit}",
+                status=MetricStatus.INCONCLUSIVE,
+                severity=SeverityLevel.INCONCLUSIVE,
+                gauge_percent=50,
+                is_abnormal=False,
+                is_critical=False,
+                clinical_note=f"Missing unit for '{raw_label}'. Standard canonical unit is '{standard_unit}'. Numerical comparison rejected."
             )
 
         # 2. Unit Harmonization
@@ -396,13 +415,130 @@ class DiagnosticEngine:
 
             findings.append(finding)
 
+        return self._build_analysis_report(findings, protocols_map)
+
+    def analyze_normalized_observations(
+        self,
+        normalized_observations: List[NormalizedObservation],
+        gender: Optional[str] = None,
+        age: Optional[float] = None,
+        is_pregnant: Optional[bool] = None,
+        institutional_context: Optional[str] = None,
+        age_years: Optional[float] = None,
+        pregnancy_status: Optional[str] = None,
+        gestational_age_weeks: Optional[float] = None,
+        gestational_trimester: Optional[int] = None,
+    ) -> AnalysisReport:
+        """
+        Phase 3.3 -> Phase 2 clinical evaluation adapter.
+        Strictly evaluates ONLY observations with IngestionStatus.VALID,
+        non-None normalized_value, and resolved canonical_metric_id.
+        All non-VALID observations remain clinically ineligible.
+        """
+        final_age = age if age is not None else age_years
+        final_pregnant = is_pregnant
+        if final_pregnant is None and pregnancy_status:
+            p_upper = pregnancy_status.upper().strip()
+            if p_upper == "PREGNANT":
+                final_pregnant = True
+            elif p_upper in ("NOT_PREGNANT", "NON_PREGNANT", "FALSE"):
+                final_pregnant = False
+            elif p_upper in ("UNKNOWN", "UNSTATED"):
+                final_pregnant = None
+
+        patient = PatientContext(
+            age_years=final_age,
+            biological_sex=gender,
+            is_pregnant=final_pregnant,
+            gestational_age_weeks=gestational_age_weeks,
+            gestational_trimester=gestational_trimester,
+            institutional_context=institutional_context,
+        )
+
+        findings: List[ClinicalFinding] = []
+        protocols_map: Dict[str, ClinicalProtocol] = {}
+        seen_metrics: Set[str] = set()
+
+        for obs in normalized_observations:
+            # Strict gate: only fully normalized VALID numeric observations enter Phase 2
+            if (
+                obs.ingestion_status != IngestionStatus.VALID
+                or obs.normalized_value is None
+                or not obs.canonical_metric_id
+            ):
+                continue
+
+            metric_key = obs.canonical_metric_id.lower()
+            if metric_key in seen_metrics:
+                continue
+            seen_metrics.add(metric_key)
+
+            finding = self.evaluate_observation(
+                raw_label=obs.canonical_metric_id,
+                detected_val=obs.normalized_value,
+                raw_unit=obs.normalized_unit,
+                patient=patient,
+            )
+
+            if finding.conversion_applied is None and obs.conversion_audit is not None:
+                finding.conversion_applied = obs.conversion_audit.to_dict()
+
+            if finding.is_abnormal and hasattr(self.repository, "get_protocols_for_abnormal_metric"):
+                status_key = "LOW" if "Low" in finding.status.value else "ELEVATED"
+                triggered = self.repository.get_protocols_for_abnormal_metric(finding.metric_id, status_key)
+                for p in triggered:
+                    protocols_map[p.protocol_id] = p
+                    if p.protocol_id not in finding.associated_protocol_ids:
+                        finding.associated_protocol_ids.append(p.protocol_id)
+
+            findings.append(finding)
+
+        return self._build_analysis_report(findings, protocols_map)
+
+    def _build_analysis_report(
+        self,
+        findings: List[ClinicalFinding],
+        protocols_map: Dict[str, ClinicalProtocol],
+    ) -> AnalysisReport:
+        """Constructs an AnalysisReport from evaluated ClinicalFinding records."""
         total_count = len(findings)
         abnormal_count = sum(1 for f in findings if f.is_abnormal)
         critical_count = sum(1 for f in findings if f.is_critical)
         normal_count = sum(1 for f in findings if f.status == MetricStatus.NORMAL)
         inconclusive_count = sum(1 for f in findings if f.status in (MetricStatus.INCONCLUSIVE, MetricStatus.UNKNOWN))
+        evaluated_count = total_count - inconclusive_count
 
-        # Dynamic health index scoring
+        if evaluated_count <= 0:
+            narrative = (
+                "No recognized clinical biomarkers were detected in the submitted input. "
+                "Clinical evaluation could not be performed."
+                if total_count == 0
+                else (
+                    f"No recognized biomarkers could be clinically evaluated "
+                    f"({inconclusive_count} observation(s) remained inconclusive or unknown). "
+                    f"Clinical scoring and reference-interval assessment were skipped."
+                )
+            )
+            return AnalysisReport(
+                status="inconclusive",
+                health_score=None,
+                risk_level="Inconclusive",
+                risk_description="Inconclusive — No Biomarkers Clinically Evaluated",
+                total_metrics=total_count,
+                normal_metrics=0,
+                abnormal_metrics=0,
+                critical_metrics=0,
+                inconclusive_metrics=inconclusive_count,
+                findings=findings,
+                protocols_applied=[],
+                clinical_narrative=narrative,
+                dietary_recommendations=[],
+                activity_recommendations=[],
+                contraindications_to_avoid=[],
+                physician_escalations=[],
+            )
+
+        # Dynamic health index scoring computed strictly from evaluated biomarkers
         score = 100 - (abnormal_count * 12) - (critical_count * 16)
         score = max(30, min(100, score))
 
@@ -412,6 +548,9 @@ class DiagnosticEngine:
         elif abnormal_count > 0:
             risk_level = "Medium"
             risk_desc = "Moderate Attention Needed"
+        elif inconclusive_count > 0:
+            risk_level = "Inconclusive"
+            risk_desc = "Evaluated Biomarkers Within Range (Inconclusive Items Present)"
         else:
             risk_level = "Low"
             risk_desc = "Optimal Physiological Baseline"
@@ -442,17 +581,31 @@ class DiagnosticEngine:
             avoid = ["Avoid chronic sedentary habits, tobacco products, and excessive alcohol intake."]
             escalations = ["Discuss age-specific preventative screenings and baseline review timelines with your physician."]
 
-        if abnormal_count == 0:
+        if abnormal_count == 0 and inconclusive_count == 0:
             narrative = (
-                f"Analysis completed across {total_count} evaluated clinical biomarkers. "
+                f"Analysis completed across {evaluated_count} evaluated clinical biomarkers. "
                 f"All tested parameters comfortably reside within established physiological reference intervals. "
                 f"Continue routine preventative care."
+            )
+        elif abnormal_count == 0:
+            narrative = (
+                f"Evaluated {evaluated_count} clinical biomarker(s) within established physiological reference intervals; "
+                f"{inconclusive_count} additional observation(s) remained inconclusive or unknown and were excluded from clinical evaluation."
+            )
+        elif inconclusive_count == 0:
+            applied_ids_str = ", ".join(protocols_map.keys())
+            narrative = (
+                f"Diagnostic review identified {evaluated_count} laboratory biomarker(s) with {abnormal_count} parameter(s) "
+                f"flagged outside standard physiological intervals ({critical_count} critical alert(s)). "
+                f"Applying evidence-based protocols: [{applied_ids_str}]. "
+                f"Review prioritized lifestyle guidelines and consult your healthcare provider."
             )
         else:
             applied_ids_str = ", ".join(protocols_map.keys())
             narrative = (
-                f"Diagnostic review identified {total_count} laboratory biomarker(s) with {abnormal_count} parameter(s) "
-                f"flagged outside standard physiological intervals ({critical_count} critical alert(s)). "
+                f"Diagnostic review evaluated {evaluated_count} clinical biomarker(s) with {abnormal_count} parameter(s) "
+                f"flagged outside standard physiological intervals ({critical_count} critical alert(s)); "
+                f"{inconclusive_count} additional observation(s) remained inconclusive or unknown and were excluded from clinical evaluation. "
                 f"Applying evidence-based protocols: [{applied_ids_str}]. "
                 f"Review prioritized lifestyle guidelines and consult your healthcare provider."
             )

@@ -291,12 +291,12 @@ WBC Count: 8,400 /uL"></textarea>
                         <!-- Method 2: File Dropzone Input -->
                         <div id="file-input-container" class="input-tab-content">
                             <div class="dropzone" id="file-dropzone">
-                                <input type="file" id="file-input" accept=".txt,.csv,.pdf,.png,.jpg,.jpeg" class="file-hidden-input">
+                                <input type="file" id="file-input" accept=".txt,.csv,.tsv,.pdf,.png,.jpg,.jpeg" class="file-hidden-input">
                                 <div class="dropzone-icon">
                                     <i class="fa-solid fa-file-arrow-up"></i>
                                 </div>
                                 <h4>Drag & Drop your Medical Report here</h4>
-                                <p class="dropzone-sub">Supports TXT, CSV, PDF, or image lab reports (Max 10MB)</p>
+                                <p class="dropzone-sub">Supports TXT, CSV, TSV, PDF, PNG, or JPEG lab reports (Max 10MB)</p>
                                 <button type="button" class="btn btn-outline" onclick="document.getElementById('file-input').click()">
                                     Browse Files
                                 </button>
@@ -343,6 +343,15 @@ WBC Count: 8,400 /uL"></textarea>
                             <div class="progress-track">
                                 <div class="progress-thumb" id="analysis-progress-bar"></div>
                             </div>
+                        </div>
+
+                        <!-- Error / Rejection State -->
+                        <div class="empty-state hidden" id="error-state">
+                            <div class="empty-state-icon" style="color: #ef4444;">
+                                <i class="fa-solid fa-triangle-exclamation"></i>
+                            </div>
+                            <h3 id="error-state-title">Analysis Unavailable</h3>
+                            <p id="error-state-message" class="text-muted"></p>
                         </div>
 
                         <!-- Active Analysis Result Dashboard -->
@@ -396,6 +405,29 @@ WBC Count: 8,400 /uL"></textarea>
                                     </p>
                                 </div>
                             </div>
+
+                            <!-- Extraction & Ingestion Diagnostics Section -->
+                            <section id="diagnostics-panel" class="diagnostics-card" aria-label="Extraction and Ingestion Diagnostics">
+                                <div class="diagnostics-header">
+                                    <h4><i class="fa-solid fa-shield-halved"></i> Extraction &amp; Ingestion Diagnostics</h4>
+                                    <span id="diag-status-badge" class="risk-badge badge-normal">Processed</span>
+                                </div>
+                                <p id="diag-summary-text" class="diagnostics-summary"></p>
+
+                                <div id="diagnostics-empty-state" class="diagnostics-empty hidden">
+                                    No extraction warnings or ingestion diagnostics were reported.
+                                </div>
+
+                                <div id="extraction-diagnostics-section" class="diagnostics-group hidden">
+                                    <h5 class="diagnostics-group-title"><i class="fa-solid fa-file-circle-exclamation"></i> Extraction Warnings &amp; Errors</h5>
+                                    <div id="extraction-diagnostics-list" class="diagnostics-list"></div>
+                                </div>
+
+                                <div id="ingestion-diagnostics-section" class="diagnostics-group hidden">
+                                    <h5 class="diagnostics-group-title"><i class="fa-solid fa-filter-circle-xmark"></i> Ingestion Diagnostics</h5>
+                                    <div id="ingestion-diagnostics-list" class="diagnostics-list"></div>
+                                </div>
+                            </section>
 
                             <!-- Results Navigation Tabs -->
                             <div class="results-subtabs">
