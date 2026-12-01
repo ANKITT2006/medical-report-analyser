@@ -1,0 +1,143 @@
+{
+  "panel_category": "THYROID_PROFILE",
+  "schema_version": "1.2.0",
+  "last_reviewed_date": "2026-12-01",
+  "biomarkers": [
+    {
+      "metric_id": "tsh",
+      "canonical_name": "Thyroid-Stimulating Hormone (TSH)",
+      "loinc_code": "3016-3",
+      "loinc_verification_status": "VERIFIED_REGISTRY",
+      "loinc_details": {
+        "loinc_version": "2.83 (August 2026)",
+        "component": "Thyrotropin",
+        "property": "Arbitrary concentration (ACnc)",
+        "system_specimen": "Serum or Plasma (Ser/Plas)",
+        "scale_type": "Quantitative (Qn)",
+        "method_type": "Third-generation chemiluminescent immunoassay"
+      },
+      "aliases": [
+        "tsh",
+        "thyrotropin",
+        "thyroid stimulating hormone",
+        "thyroid-stimulating hormone",
+        "serum tsh"
+      ],
+      "description": "Anterior pituitary glycoprotein hormone regulating thyroid follicular synthesis and secretion of T4 and T3 via negative feedback.",
+      "standard_unit": "uIU/mL",
+      "supported_alternative_units": [
+        {
+          "unit": "mIU/L",
+          "conversion_factor_to_standard": 1.0,
+          "conversion_formula": "1 uIU/mL = 1 mIU/L"
+        }
+      ],
+      "fasting_requirements": {
+        "is_required": false,
+        "recommended_hours": null,
+        "details": "Fasting not required; early morning collection is preferred due to circadian TSH variation."
+      },
+      "measurement_context": {
+        "measurement_type": "DIRECT_MEASUREMENT",
+        "methodology": "Third-generation immunometric assay (high-sensitivity chemiluminescence)"
+      },
+      "data_concepts": {
+        "laboratory_reference_intervals": [
+          {
+            "population": "General Adult",
+            "gender": "all",
+            "age_min_years": 18,
+            "age_max_years": 120,
+            "pregnancy_status": "NOT_PREGNANT",
+            "unit": "uIU/mL",
+            "min_normal": 0.4,
+            "max_normal": 4.8,
+            "source_reference": "NLM MedlinePlus Medical Encyclopedia — TSH test",
+            "interval_context_note": "Adult reference interval per MedlinePlus (0.4 to 4.8 uU/mL, equivalent to uIU/mL and mIU/L). Upper limit may be higher in older adults and trimester-specific ranges apply in pregnancy; assay-specific intervals vary (e.g., ABIM 0.5-4.0 mU/L).",
+            "verification_status": "VERIFIED"
+          }
+        ],
+        "clinical_diagnostic_thresholds": [],
+        "critical_laboratory_limits": [],
+        "treatment_targets": [],
+        "risk_classification_thresholds": []
+      },
+      "provenance": {
+        "primary_source_organization": "U.S. National Library of Medicine (NLM) — MedlinePlus",
+        "primary_document_title": "TSH test — MedlinePlus Medical Encyclopedia",
+        "publication_year": 2024,
+        "source_url": "https://medlineplus.gov/ency/article/003684.htm",
+        "verification_status": "VERIFIED_DOCUMENTED_SOURCE",
+        "clinical_notes": "Primary screening test for thyroid axis function; biotin supplementation can interfere with some immunoassays."
+      }
+    },
+    {
+      "metric_id": "free_t4",
+      "canonical_name": "Free Thyroxine (Free T4)",
+      "loinc_code": "3024-7",
+      "loinc_verification_status": "VERIFIED_REGISTRY",
+      "loinc_details": {
+        "loinc_version": "2.83 (August 2026)",
+        "component": "Thyroxine.free",
+        "property": "Mass concentration (MCnc)",
+        "system_specimen": "Serum or Plasma (Ser/Plas)",
+        "scale_type": "Quantitative (Qn)",
+        "method_type": "Immunoassay / Equilibrium dialysis"
+      },
+      "aliases": [
+        "free t4",
+        "ft4",
+        "free thyroxine",
+        "thyroxine free",
+        "t4 free"
+      ],
+      "description": "Unbound, biologically active fraction of circulating thyroxine (T4) available for peripheral tissue uptake and deiodination.",
+      "standard_unit": "ng/dL",
+      "supported_alternative_units": [
+        {
+          "unit": "pmol/L",
+          "conversion_factor_to_standard": 0.0777,
+          "conversion_formula": "ng/dL = pmol/L * 0.0777"
+        }
+      ],
+      "fasting_requirements": {
+        "is_required": false,
+        "recommended_hours": null,
+        "details": "Fasting not required; blood should ideally be drawn prior to daily levothyroxine dosing when monitoring therapy."
+      },
+      "measurement_context": {
+        "measurement_type": "DIRECT_MEASUREMENT",
+        "methodology": "Competitive immunoassay or direct equilibrium dialysis"
+      },
+      "data_concepts": {
+        "laboratory_reference_intervals": [
+          {
+            "population": "General Adult",
+            "gender": "all",
+            "age_min_years": 18,
+            "age_max_years": 120,
+            "pregnancy_status": "NOT_PREGNANT",
+            "unit": "ng/dL",
+            "min_normal": 0.8,
+            "max_normal": 1.8,
+            "source_reference": "American Board of Internal Medicine (ABIM) Laboratory Test Reference Ranges",
+            "interval_context_note": "Adult reference interval per ABIM Laboratory Test Reference Ranges (0.8 to 1.8 ng/dL). Free T4 immunoassays exhibit platform-specific variability; always verify against the reporting laboratory's method-specific interval.",
+            "verification_status": "VERIFIED"
+          }
+        ],
+        "clinical_diagnostic_thresholds": [],
+        "critical_laboratory_limits": [],
+        "treatment_targets": [],
+        "risk_classification_thresholds": []
+      },
+      "provenance": {
+        "primary_source_organization": "American Board of Internal Medicine (ABIM)",
+        "primary_document_title": "ABIM Laboratory Test Reference Ranges",
+        "publication_year": 2024,
+        "source_url": "https://www.abim.org/Media/bfijrycw/laboratory-reference-ranges.pdf",
+        "verification_status": "VERIFIED_DOCUMENTED_SOURCE",
+        "clinical_notes": "Evaluated alongside TSH to distinguish overt from subclinical hypothyroidism or hyperthyroidism."
+      }
+    }
+  ]
+}

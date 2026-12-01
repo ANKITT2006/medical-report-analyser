@@ -779,8 +779,20 @@ class SQLClinicalRepository(ClinicalRepository):
             for pp in panel_paths:
                 parsed = CanonicalReferenceAdapter.parse_panel_file(pp)
 
-                # 1. Base lab_metrics
+                # 1. Base lab_metrics (clear existing child records first so ingestion is idempotent)
                 for m in parsed["metrics"]:
+                    mid = m["metric_id"]
+                    for child_table in (
+                        "metric_aliases",
+                        "metric_reference_intervals",
+                        "metric_critical_limits",
+                        "metric_diagnostic_thresholds",
+                        "metric_treatment_targets",
+                        "metric_risk_thresholds",
+                        "metric_unit_conversions",
+                        "metric_clinical_context",
+                    ):
+                        cursor.execute(f"DELETE FROM {child_table} WHERE metric_id = ?", (mid,))
                     cursor.execute("""
                         INSERT OR REPLACE INTO lab_metrics
                         (metric_id, canonical_name, category, standard_unit, description, loinc_code,

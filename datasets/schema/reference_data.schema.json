@@ -18,7 +18,9 @@
         "CBC",
         "LIPID_PROFILE",
         "DIABETES_PROFILE",
-        "KFT"
+        "KFT",
+        "LFT",
+        "THYROID_PROFILE"
       ]
     },
     "schema_version": {
@@ -68,7 +70,14 @@
               "urea",
               "bun",
               "egfr",
-              "uric_acid"
+              "uric_acid",
+              "alt_sgpt",
+              "ast_sgot",
+              "alp",
+              "bilirubin_total",
+              "albumin",
+              "tsh",
+              "free_t4"
             ]
           },
           "canonical_name": {

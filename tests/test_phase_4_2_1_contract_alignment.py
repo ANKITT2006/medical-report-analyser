@@ -178,16 +178,14 @@ class TestPhase421CategoryAndReadmeAlignment(unittest.TestCase):
 
         for stale in (
             "40+ clinical parameters",
-            "ALT / SGPT",
-            "AST / SGOT",
             "MCV, MCH, Ferritin",
             "1-Click Pre-loaded Clinical Cases",
             "runs fully standalone client-side",
         ):
             self.assertNotIn(stale, readme)
 
-        self.assertIn("20 LOINC 2.83-verified biomarkers", readme)
-        self.assertIn("4 clinical panels", readme)
+        self.assertIn("27 LOINC 2.83-verified biomarkers", readme)
+        self.assertIn("6 clinical panels", readme)
         self.assertIn("18–39", readme)
         self.assertIn("POST /analyze-document", readme)
 

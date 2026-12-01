@@ -12,19 +12,21 @@ Medical lab reports often use abbreviations and heterogeneous units (e.g., MCV, 
 
 ---
 
-## Implemented Clinical Coverage (20 Canonical Biomarkers, 4 Panels)
+## Implemented Clinical Coverage (27 Canonical Biomarkers, 6 Panels)
 
-MediPulse AI currently supports **20 LOINC 2.83-verified biomarkers** across **4 clinical panels** (`datasets/reference_data/`):
+MediPulse AI currently supports **27 LOINC 2.83-verified biomarkers** across **6 clinical panels** (`datasets/reference_data/`):
 
 1. **Complete Blood Count (CBC — 8 biomarkers):** Hemoglobin, Red Blood Cell Count (RBC), White Blood Cell Count (WBC), Platelet Count, Hematocrit, MCV, MCH, MCHC
 2. **Lipid & Cardiovascular Profile (4 biomarkers):** Total Cholesterol, LDL Cholesterol, HDL Cholesterol, Triglycerides
 3. **Glycemic & Diabetes Profile (3 biomarkers):** Fasting Plasma Glucose, Random Plasma Glucose, Hemoglobin A1c (HbA1c)
 4. **Kidney Function Test (KFT — 5 biomarkers):** Serum Creatinine, Blood Urea, Blood Urea Nitrogen (BUN), Estimated Glomerular Filtration Rate (eGFR), Serum Uric Acid
+5. **Liver Function Test (LFT — 5 biomarkers):** Alanine Aminotransferase (ALT / SGPT), Aspartate Aminotransferase (AST / SGOT), Alkaline Phosphatase (ALP), Total Bilirubin, Serum Albumin
+6. **Thyroid Function Profile (2 biomarkers):** Thyroid-Stimulating Hormone (TSH), Free Thyroxine (Free T4)
 
 ### Known Clinical Coverage Limitations
-- **Unsupported Panels:** Liver Function Tests (LFT: ALT, AST, ALP, Bilirubin, Albumin), Thyroid Function (TSH, T3, T4), and Ferritin are **not** currently implemented in the canonical dataset. Unrecognized biomarkers are reported as `UNKNOWN_BIOMARKER` / `Inconclusive` and never labeled normal.
+- **Deferred / Unsupported Biomarkers:** Direct Bilirubin, Free T3, and Ferritin are **not** currently implemented in the canonical dataset. Unrecognized biomarkers are reported as `UNKNOWN_BIOMARKER` / `Inconclusive` and never labeled normal.
 - **Adult-Only Reference Intervals & Input Validation:**
-  - **Clinical Reference Interval Coverage:** All 26 canonical reference intervals cover `NOT_PREGNANT` adults aged 18 and above (`age >= 18`), per the canonical metadata. Pediatric (`< 18`) and pregnancy-specific reference intervals are not included; unsupported demographics evaluate as `Inconclusive`.
+  - **Clinical Reference Interval Coverage:** All 33 canonical reference intervals cover `NOT_PREGNANT` adults aged 18 and above (`age >= 18`), per the canonical metadata. Pediatric (`< 18`) and pregnancy-specific reference intervals are not included; unsupported demographics evaluate as `Inconclusive`.
   - **Application Age Input Validation:** The frontend and API validate optional numeric patient age (`age_years`) within **18–120 years** as an input boundary.
 - **eGFR Age Coverage:** The canonical `egfr` reference interval currently covers ages **18–39** only; adults aged `40+` evaluate as `Inconclusive` until expanded.
 - **Sex-Stratified Biomarkers:** `hemoglobin`, `hematocrit`, `rbc`, `creatinine`, `uric_acid`, and `hdl` require explicit `male` or `female` biological sex context; missing sex context evaluates as `Inconclusive`.

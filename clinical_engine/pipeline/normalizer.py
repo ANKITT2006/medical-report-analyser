@@ -261,6 +261,27 @@ class UnitLexicalNormalizer:
         "ml/min/1.73 m2": "mL/min/1.73m^2",
         "ml / min / 1.73 m2": "mL/min/1.73m^2",
         "ml/min/1.73sqm": "mL/min/1.73m^2",
+
+        # Hepatic enzymatic activities & thyroid hormones
+        "u/l": "U/L",
+        "u / l": "U/L",
+        "iu/l": "IU/L",
+        "iu / l": "IU/L",
+        "ukat/l": "ukat/L",
+        "µkat/l": "ukat/L",
+        "μkat/l": "ukat/L",
+        "ng/dl": "ng/dL",
+        "ng / dl": "ng/dL",
+        "pmol/l": "pmol/L",
+        "pmol / l": "pmol/L",
+        "uiu/ml": "uIU/mL",
+        "µiu/ml": "uIU/mL",
+        "μiu/ml": "uIU/mL",
+        "uu/ml": "uIU/mL",
+        "µu/ml": "uIU/mL",
+        "μu/ml": "uIU/mL",
+        "miu/l": "mIU/L",
+        "mu/l": "mIU/L",
     }
 
     @classmethod

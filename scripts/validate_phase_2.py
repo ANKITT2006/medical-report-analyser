@@ -188,14 +188,18 @@ def main():
         "CBC": ["hemoglobin", "rbc", "wbc", "platelets", "mcv", "mch", "mchc", "hematocrit"],
         "LIPID_PROFILE": ["cholesterol_total", "ldl", "hdl", "triglycerides"],
         "DIABETES_PROFILE": ["glucose_fasting", "glucose_random", "hba1c"],
-        "KFT": ["creatinine", "urea", "bun", "egfr", "uric_acid"]
+        "KFT": ["creatinine", "urea", "bun", "egfr", "uric_acid"],
+        "LFT": ["alt_sgpt", "ast_sgot", "alp", "bilirubin_total", "albumin"],
+        "THYROID_PROFILE": ["tsh", "free_t4"],
     }
 
     ref_files = [
         project_root / "datasets/reference_data/cbc_reference.json",
         project_root / "datasets/reference_data/lipid_reference.json",
         project_root / "datasets/reference_data/diabetes_reference.json",
-        project_root / "datasets/reference_data/kft_reference.json"
+        project_root / "datasets/reference_data/kft_reference.json",
+        project_root / "datasets/reference_data/lft_reference.json",
+        project_root / "datasets/reference_data/thyroid_reference.json",
     ]
 
     seen_metric_ids = set()
@@ -368,8 +372,8 @@ def main():
     print("\n" + "=" * 70)
     print("  VALIDATION SUMMARY")
     print("=" * 70)
-    print(f"Total Canonical Biomarkers Cataloged : {len(seen_metric_ids)} / 20")
-    print(f"Total Unique LOINC Codes (LOINC 2.83): {len(seen_loinc_codes)} / 20")
+    print(f"Total Canonical Biomarkers Cataloged : {len(seen_metric_ids)} / 27")
+    print(f"Total Unique LOINC Codes (LOINC 2.83): {len(seen_loinc_codes)} / 27")
     print(f"Total Reference Intervals Validated  : {total_intervals}")
     print(f"Total Diagnostic Cutoffs Validated   : {total_diagnostic_cutoffs}")
     print(f"Total Critical Limits Validated      : {total_critical_limits}")
