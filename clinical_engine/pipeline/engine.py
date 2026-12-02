@@ -561,6 +561,12 @@ class DiagnosticEngine:
         avoid: List[str] = []
         escalations: List[str] = []
 
+        evaluated_metric_ids = {
+            f.metric_id
+            for f in findings
+            if f.status not in (MetricStatus.INCONCLUSIVE, MetricStatus.UNKNOWN)
+        }
+
         for p in protocols_applied:
             for item in p.dietary_guidelines:
                 if item not in dietary:
@@ -572,8 +578,18 @@ class DiagnosticEngine:
                 if item not in avoid:
                     avoid.append(item)
             for item in p.physician_discussion_questions:
-                if item not in escalations:
-                    escalations.append(item)
+                question = item
+                if (
+                    p.protocol_id == "PROTO-THYROID-DYSREG-01"
+                    and "free_t4" in evaluated_metric_ids
+                    and "free t4" in question.lower()
+                ):
+                    question = (
+                        "With Free T4 already measured in this report, should Free T3 levels "
+                        "and thyroid peroxidase (anti-TPO) antibodies be evaluated?"
+                    )
+                if question not in escalations:
+                    escalations.append(question)
 
         if not protocols_applied:
             dietary = ["Maintain a wholesome, balanced whole-foods diet rich in vegetables, clean proteins, and healthy fats."]
@@ -608,6 +624,12 @@ class DiagnosticEngine:
                 f"{inconclusive_count} additional observation(s) remained inconclusive or unknown and were excluded from clinical evaluation. "
                 f"Applying evidence-based protocols: [{applied_ids_str}]. "
                 f"Review prioritized lifestyle guidelines and consult your healthcare provider."
+            )
+
+        if evaluated_count == 1:
+            narrative += (
+                " Note: This assessment reflects a single evaluated biomarker and does not "
+                "represent a comprehensive patient-wide panel."
             )
 
         return AnalysisReport(

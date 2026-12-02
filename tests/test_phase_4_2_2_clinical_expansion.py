@@ -180,6 +180,145 @@ class TestPhase422ClinicalExpansion(unittest.TestCase):
         self.assertEqual(report["normal_metrics"], 0)
         self.assertEqual(report["inconclusive_metrics"], 2)
 
+    def test_08_additional_lft_unit_conversions_alt_iu_ast_ukat_alp_iu_and_ukat(self):
+        cases = [
+            ("ALT", 24.0, "IU/L", "alt_sgpt", 24.0, "U/L"),
+            ("AST", 0.4, "ukat/L", "ast_sgot", 24.0, "U/L"),
+            ("ALP", 95.0, "IU/L", "alp", 95.0, "U/L"),
+            ("ALP", 1.5, "ukat/L", "alp", 90.0, "U/L"),
+        ]
+        for label, val, unit, expected_id, expected_conv, expected_unit in cases:
+            obs = RawObservation(
+                raw_label=label,
+                raw_value_text=str(val),
+                detected_value=val,
+                raw_unit=unit,
+            )
+            norm = self.normalizer.normalize_observations([obs])[0]
+            self.assertEqual(norm.ingestion_status, IngestionStatus.VALID)
+            self.assertEqual(norm.canonical_metric_id, expected_id)
+            self.assertEqual(norm.normalized_unit, expected_unit)
+            self.assertAlmostEqual(norm.normalized_value, expected_conv, places=1)
+
+    def test_09_ast_triggered_hepatic_protocol_without_autonomous_diagnosis(self):
+        code, res = _post_analyze({
+            "query": "AST: 65 U/L",
+            "gender": "male",
+            "age_years": 40,
+        })
+        self.assertEqual(code, 200)
+        self.assertEqual(res["abnormal_metrics"], 1)
+        self.assertIn("PROTO-HEPATIC-INJURY-01", [p["protocol_id"] for p in res["protocols_applied"]])
+        self.assertEqual(res["findings"][0]["diagnostic_alerts"], [])
+        self.assertIn("single evaluated biomarker", res["clinical_narrative"])
+
+    def test_10_low_tsh_triggers_thyroid_protocol(self):
+        code, res = _post_analyze({
+            "query": "TSH: 0.1 uIU/mL",
+            "gender": "female",
+            "age_years": 30,
+        })
+        self.assertEqual(code, 200)
+        self.assertEqual(res["abnormal_metrics"], 1)
+        self.assertIn("PROTO-THYROID-DYSREG-01", [p["protocol_id"] for p in res["protocols_applied"]])
+        self.assertEqual(res["findings"][0]["status"], "Low")
+
+    def test_11_alp_bilirubin_and_albumin_evaluation_without_invented_protocols(self):
+        code, res = _post_analyze({
+            "query": "ALP: 180 U/L\nTotal Bilirubin: 2.1 mg/dL\nAlbumin: 2.8 g/dL",
+            "gender": "male",
+            "age_years": 45,
+        })
+        self.assertEqual(code, 200)
+        self.assertEqual(res["abnormal_metrics"], 3)
+        self.assertEqual(res["protocols_applied"], [])
+        statuses = {f["metric_id"]: f["status"] for f in res["findings"]}
+        self.assertEqual(statuses["alp"], "Elevated")
+        self.assertEqual(statuses["bilirubin_total"], "Elevated")
+        self.assertEqual(statuses["albumin"], "Low")
+
+    def test_12_missing_age_and_gender_context_for_lft_and_thyroid(self):
+        # LFT/Thyroid adult intervals have a single gender='all' 18-120 benchmark, while
+        # demographic-stratified markers (Hemoglobin, eGFR) remain INCONCLUSIVE when age/gender are omitted.
+        code, res = _post_analyze({
+            "query": "ALT: 25 U/L\nTSH: 2.0 uIU/mL\nHemoglobin: 14.0 g/dL\neGFR: 95 mL/min",
+        })
+        self.assertEqual(code, 200)
+        self.assertEqual(res["normal_metrics"], 2)
+        self.assertEqual(res["inconclusive_metrics"], 2)
+        statuses = {f["metric_id"]: f["status"] for f in res["findings"]}
+        self.assertEqual(statuses["alt_sgpt"], "Normal")
+        self.assertEqual(statuses["tsh"], "Normal")
+        self.assertEqual(statuses["hemoglobin"], "Inconclusive")
+        self.assertEqual(statuses["egfr"], "Inconclusive")
+
+    def test_13_repeated_seeding_idempotency_on_temp_db(self):
+        import sqlite3
+        import tempfile
+        from scripts.seed_clinical_data import seed_database
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            temp_db = os.path.join(tmpdir, "idempotent_test.db")
+            seed_database(temp_db)
+            conn = sqlite3.connect(temp_db)
+            tables = [
+                "lab_metrics", "metric_aliases", "metric_reference_intervals",
+                "metric_critical_limits", "metric_diagnostic_thresholds",
+                "metric_treatment_targets", "metric_risk_thresholds",
+                "metric_unit_conversions", "metric_clinical_context",
+                "clinical_protocols", "condition_metric_mappings",
+            ]
+            counts_1 = {t: conn.execute(f"SELECT COUNT(*) FROM {t}").fetchone()[0] for t in tables}
+            conn.close()
+
+            seed_database(temp_db)
+            conn = sqlite3.connect(temp_db)
+            counts_2 = {t: conn.execute(f"SELECT COUNT(*) FROM {t}").fetchone()[0] for t in tables}
+            integrity = conn.execute("PRAGMA integrity_check").fetchone()[0]
+            conn.close()
+
+            self.assertEqual(counts_1, counts_2)
+            self.assertEqual(counts_2["lab_metrics"], 27)
+            self.assertEqual(counts_2["metric_reference_intervals"], 33)
+            self.assertEqual(integrity, "ok")
+
+    def test_14_biomarker_provenance_source_dates_and_licensing_metadata(self):
+        with open(os.path.join(PROJECT_ROOT, "datasets/reference_data/lft_reference.json"), "r", encoding="utf-8") as f:
+            lft = json.load(f)
+        with open(os.path.join(PROJECT_ROOT, "datasets/reference_data/thyroid_reference.json"), "r", encoding="utf-8") as f:
+            thy = json.load(f)
+        with open(os.path.join(PROJECT_ROOT, "datasets/metadata/dataset_metadata.json"), "r", encoding="utf-8") as f:
+            meta = json.load(f)["dataset_metadata"]
+
+        lft_years = {b["metric_id"]: b["provenance"]["publication_year"] for b in lft["biomarkers"]}
+        self.assertEqual(lft_years["alt_sgpt"], 2025)
+        self.assertEqual(lft_years["ast_sgot"], 2025)
+        self.assertEqual(lft_years["alp"], 2024)
+        self.assertEqual(lft_years["bilirubin_total"], 2025)
+        self.assertEqual(lft_years["albumin"], 2024)
+
+        thy_years = {b["metric_id"]: b["provenance"]["publication_year"] for b in thy["biomarkers"]}
+        self.assertEqual(thy_years["tsh"], 2026)
+        self.assertEqual(thy_years["free_t4"], 2026)
+
+        licensing = {item["source"]: item for item in meta["source_licensing_and_reuse"]}
+        self.assertFalse(licensing["MedlinePlus Medical Encyclopedia (A.D.A.M., Inc. / Ebix, Inc.)"]["redistribution_permitted"])
+        self.assertTrue(licensing["MedlinePlus Medical Encyclopedia (A.D.A.M., Inc. / Ebix, Inc.)"]["written_permission_required"])
+        self.assertFalse(licensing["ABIM Laboratory Test Reference Ranges (American Board of Internal Medicine)"]["redistribution_permitted"])
+        self.assertTrue(licensing["LOINC 2.83 (Regenstrief Institute, Inc.)"]["redistribution_permitted"])
+
+    def test_15_no_redundant_free_t4_prompt_when_free_t4_already_evaluated(self):
+        code, res = web_app.process_document_upload(
+            b"TSH: 8.5 uIU/mL\nFree T4: 1.1 ng/dL\n",
+            "thyroid_with_ft4.txt",
+            "text/plain",
+            {"gender": "female", "age_years": "32"},
+        )
+        self.assertEqual(code, 200)
+        escalations = res["clinical_report"]["physician_escalations"]
+        self.assertTrue(any("With Free T4 already measured" in q for q in escalations))
+        self.assertFalse(any(q.startswith("Should free T4 and free T3") for q in escalations))
+
 
 if __name__ == "__main__":
     unittest.main()

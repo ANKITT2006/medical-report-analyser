@@ -71,10 +71,10 @@
       "provenance": {
         "primary_source_organization": "U.S. National Library of Medicine (NLM) — MedlinePlus",
         "primary_document_title": "Alanine transaminase (ALT) blood test — MedlinePlus Medical Encyclopedia",
-        "publication_year": 2024,
+        "publication_year": 2025,
         "source_url": "https://medlineplus.gov/ency/article/003473.htm",
         "verification_status": "VERIFIED_DOCUMENTED_SOURCE",
-        "clinical_notes": "Reference intervals vary slightly by laboratory methodology; interpret alongside AST, ALP, bilirubin, and clinical context."
+        "clinical_notes": "Review date 2025-01-01 (A.D.A.M. / MedlinePlus). Reference intervals vary slightly by laboratory methodology; interpret alongside AST, ALP, bilirubin, and clinical context."
       }
     },
     {
@@ -145,10 +145,10 @@
       "provenance": {
         "primary_source_organization": "U.S. National Library of Medicine (NLM) — MedlinePlus",
         "primary_document_title": "Aspartate aminotransferase (AST) blood test — MedlinePlus Medical Encyclopedia",
-        "publication_year": 2024,
+        "publication_year": 2025,
         "source_url": "https://medlineplus.gov/ency/article/003472.htm",
         "verification_status": "VERIFIED_DOCUMENTED_SOURCE",
-        "clinical_notes": "Less liver-specific than ALT due to skeletal and cardiac muscle distribution."
+        "clinical_notes": "Review date 2025-01-01 (A.D.A.M. / MedlinePlus). Less liver-specific than ALT due to skeletal and cardiac muscle distribution."
       }
     },
     {
@@ -205,7 +205,7 @@
             "min_normal": 20.0,
             "max_normal": 130.0,
             "source_reference": "NLM MedlinePlus Medical Encyclopedia — Liver function tests",
-            "interval_context_note": "Adult reference interval per MedlinePlus Liver Function Tests (20 to 130 U/L; 0.33 to 2.17 ukat/L). Standalone ALP assays and different buffer systems (e.g., 40-129 IU/L) vary by laboratory, age, and pregnancy.",
+            "interval_context_note": "Adult reference interval per MedlinePlus Liver function tests (003436.htm, reviewed 2024-07-23: 20 to 130 U/L; 0.33 to 2.17 ukat/L). Not a universal cross-laboratory interval: the standalone MedlinePlus ALP - blood test article (003470.htm, reviewed May 2025) cites 40 to 129 IU/L, and ranges vary by buffer/assay methodology, age, and pregnancy.",
             "verification_status": "VERIFIED"
           }
         ],
@@ -220,7 +220,7 @@
         "publication_year": 2024,
         "source_url": "https://medlineplus.gov/ency/article/003436.htm",
         "verification_status": "VERIFIED_DOCUMENTED_SOURCE",
-        "clinical_notes": "Physiologically elevated in growing children/adolescents (bone growth) and in pregnancy (placental ALP)."
+        "clinical_notes": "Review date 2024-07-23 (003436.htm). Standalone ALP article 003470.htm (May 2025) cites 40-129 IU/L. Physiologically elevated in growing children/adolescents and in pregnancy."
       }
     },
     {
@@ -285,10 +285,10 @@
       "provenance": {
         "primary_source_organization": "U.S. National Library of Medicine (NLM) — MedlinePlus",
         "primary_document_title": "Bilirubin blood test — MedlinePlus Medical Encyclopedia",
-        "publication_year": 2024,
+        "publication_year": 2025,
         "source_url": "https://medlineplus.gov/ency/article/003479.htm",
         "verification_status": "VERIFIED_DOCUMENTED_SOURCE",
-        "clinical_notes": "Total bilirubin elevation requires clinical differentiation between unconjugated (hemolysis, Gilbert) and conjugated (hepatocellular/cholestatic) causes."
+        "clinical_notes": "Review date 2025-02-13 (A.D.A.M. / MedlinePlus). Total bilirubin elevation requires clinical differentiation between unconjugated (hemolysis, Gilbert) and conjugated (hepatocellular/cholestatic) causes."
       }
     },
     {
