@@ -33,27 +33,37 @@ Updated `provenance.publication_year` to verified article/edition dates without 
 - `tsh` (`003684.htm`, reviewed `2026-01-25`): `2026`
 - `free_t4` (ABIM *Laboratory Test Reference Ranges*, January 2026): `2026`
 
-### 2.4 Protocol Safety & Context-Aware Follow-Up Prompts (`clinical_engine/pipeline/engine.py`)
+### 2.4 Protocol Safety & Single-Biomarker Scoring Correction (`clinical_engine/pipeline/engine.py`)
 - **Context-Aware Thyroid Prompt:** In `DiagnosticEngine._build_analysis_report`, when `PROTO-THYROID-DYSREG-01` triggers and `free_t4` is already conclusively evaluated in `findings`, the prompt updates from `"Should free T4 and free T3 levels be evaluated..."` to `"With Free T4 already measured in this report, should Free T3 levels and thyroid peroxidase (anti-TPO) antibodies be evaluated?"`.
-- **Single-Marker Scope Caveat:** Without fabricating an arbitrary coverage threshold, `clinical_narrative` now appends a clear scope caveat when `evaluated_count == 1`: `" Note: This assessment reflects a single evaluated biomarker and does not represent a comprehensive patient-wide panel."`
-- Preserved non-diagnostic behavior (`diagnostic_alerts=[]`, no autonomous diagnoses).
+- **Single-Biomarker Scoring Investigation (Controlled Temporary SQLite DB):**
+  - *Before correction:*
+    - `ALT: 72 U/L` (`evaluated_count=1`): `health_score=88`, `risk_level="Medium"`
+    - `TSH: 8.5 uIU/mL` (`evaluated_count=1`): `health_score=88`, `risk_level="Medium"`
+    - `Fasting Blood Glucose: 95 mg/dL` (`evaluated_count=1`): `health_score=100`, `risk_level="Low"`, `risk_description="Optimal Physiological Baseline"` (misleading patient-wide baseline from a single biomarker)
+  - *After correction (`evaluated_count == 1`):* Preserves individual biomarker findings, triggered protocols (`PROTO-HEPATIC-INJURY-01`, `PROTO-THYROID-DYSREG-01`), and critical panic alerts (`risk_level="High"` when `critical_count > 0`), while setting `health_score=None` and `risk_level="Inconclusive"` for non-critical single-biomarker reports:
+    - `ALT: 72 U/L` (`evaluated_count=1`): `health_score=None`, `risk_level="Inconclusive"`, `protocols_applied=["PROTO-HEPATIC-INJURY-01"]`, `diagnostic_alerts=[]`
+    - `TSH: 8.5 uIU/mL` (`evaluated_count=1`): `health_score=None`, `risk_level="Inconclusive"`, `protocols_applied=["PROTO-THYROID-DYSREG-01"]`, `diagnostic_alerts=[]`
+    - `Fasting Blood Glucose: 95 mg/dL` (`evaluated_count=1`): `health_score=None`, `risk_level="Inconclusive"`, `risk_description="Single Biomarker Within Range — Overall Assessment Inconclusive"`, `diagnostic_alerts=[]`
+    - Multi-marker report (`Fasting Blood Glucose: 95 mg/dL\nHbA1c: 5.4 %\nALT: 25 U/L\nTSH: 2.0 uIU/mL`, `evaluated_count=3`, `inconclusive_metrics=1`): `health_score=100`, `risk_level="Inconclusive"`, `diagnostic_alerts=[]`
+- Preserved non-diagnostic behavior (`diagnostic_alerts=[]`, no autonomous diagnoses, no fabricated coverage threshold).
 
 ## 3. Regression Tests Added (`tests/test_phase_4_2_2_clinical_expansion.py`)
 
-Added 8 new tests (`test_08`–`test_15`, bringing `test_phase_4_2_2_clinical_expansion.py` to 15 tests total) covering:
+Added 9 new tests (`test_08`–`test_16`, bringing `test_phase_4_2_2_clinical_expansion.py` to 16 tests total) covering:
 1. `test_08`: `ALT` (`IU/L`), `AST` (`ukat/L`), `ALP` (`IU/L`, `ukat/L`) unit conversions.
-2. `test_09`: `AST`-triggered `PROTO-HEPATIC-INJURY-01` without autonomous diagnosis + single-marker narrative caveat.
+2. `test_09`: `AST`-triggered `PROTO-HEPATIC-INJURY-01` without autonomous diagnosis + single-biomarker `health_score=None` / `risk_level="Inconclusive"`.
 3. `test_10`: `LOW TSH`-triggered `PROTO-THYROID-DYSREG-01`.
 4. `test_11`: `ALP`, `Total Bilirubin`, and `Albumin` evaluation without invented protocols.
 5. `test_12`: Missing `age_years` and `gender` context (general adult `gender='all'` LFT/Thyroid markers evaluate while demographic-stratified `Hemoglobin`/`eGFR` remain `Inconclusive`).
 6. `test_13`: Repeated database seeding idempotency across all 11 tables on a temporary SQLite DB (`PRAGMA integrity_check = ok`).
 7. `test_14`: Provenance `publication_year` and `source_licensing_and_reuse` metadata validation.
 8. `test_15`: Context-aware `PROTO-THYROID-DYSREG-01` prompt suppression of redundant Free T4 request when `free_t4` is already evaluated.
+9. `test_16`: Single-biomarker scoring (`ALT: 72`, `TSH: 8.5`, `Fasting Blood Glucose: 95`) returning `health_score=None` and `risk_level="Inconclusive"`, while multi-marker evaluation (`3` markers) preserves `health_score=100` and `risk_level="Low"`.
 
 ## 4. Actual Validation Results
 
 - **Complete Test Suite** (`.\.venv\Scripts\python.exe -m unittest discover -v tests`):
-  - **Ran 244 tests in 49.874s — OK** (`failures=0`, `errors=0`, exit code `0`).
+  - **Ran 245 tests in 38.169s — OK** (`failures=0`, `errors=0`, exit code `0`).
 - **Phase 2 Validator** (`.\.venv\Scripts\python.exe scripts/validate_phase_2.py`):
   - **27 / 27 canonical biomarkers, 27 / 27 LOINC 2.83 codes, 33 reference intervals, 22 diagnostic cutoffs, 12 critical limits, 9 treatment targets, 28 risk tiers — 0 errors, 0 warnings** (exit code `0`).
 - **SQLite Integrity Check** (`PRAGMA integrity_check`): `ok` (exit code `0`).

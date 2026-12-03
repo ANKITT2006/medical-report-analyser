@@ -576,22 +576,23 @@ class TestStep344EndToEndIntegration(unittest.TestCase):
         self.assertEqual(res2["inconclusive_metrics"], 3)
         self.assertEqual(res2["dietary_recommendations"], [])
 
-        # Mixed valid and inconclusive observations over HTTP handler
+        # Mixed valid and inconclusive observations over HTTP handler (1 evaluated + 1 inconclusive)
         code3, res3 = _post_analyze({
             "query": "Fasting Blood Glucose: 95 mg/dL\nTechnical Metric A: 123\n",
             "gender": "male",
             "age": 30,
         })
         self.assertEqual(code3, 200)
-        self.assertEqual(res3["health_score"], 100)
+        self.assertIsNone(res3["health_score"])
+        self.assertEqual(res3["risk_level"], "Inconclusive")
         self.assertEqual(res3["normal_metrics"], 1)
         self.assertEqual(res3["inconclusive_metrics"], 1)
         self.assertNotIn("Optimal Physiological Baseline", res3["risk_description"])
         self.assertNotIn("All tested parameters", res3["clinical_narrative"])
 
-        # Existing valid clinical evaluation over HTTP handler remains unchanged
+        # Existing multi-marker valid clinical evaluation over HTTP handler remains unchanged
         code4, res4 = _post_analyze({
-            "query": "Fasting Blood Glucose: 95 mg/dL\n",
+            "query": "Fasting Blood Glucose: 95 mg/dL\nALT: 25 U/L\n",
             "gender": "male",
             "age": 30,
         })
@@ -599,7 +600,7 @@ class TestStep344EndToEndIntegration(unittest.TestCase):
         self.assertEqual(res4["health_score"], 100)
         self.assertEqual(res4["risk_level"], "Low")
         self.assertEqual(res4["risk_description"], "Optimal Physiological Baseline")
-        self.assertEqual(res4["normal_metrics"], 1)
+        self.assertEqual(res4["normal_metrics"], 2)
         self.assertEqual(res4["inconclusive_metrics"], 0)
 
     # 26. Legacy analyze_report: All observations inconclusive (unknown + unsupported unit + missing unit)
@@ -619,35 +620,35 @@ class TestStep344EndToEndIntegration(unittest.TestCase):
         self.assertEqual(report.dietary_recommendations, [])
         self.assertIn("No recognized biomarkers could be clinically evaluated", report.clinical_narrative)
 
-    # 27. Legacy analyze_report: Mixed valid + inconclusive never claims all parameters are normal
+    # 27. Legacy analyze_report: Mixed multi-marker valid + inconclusive never claims all parameters are normal
     def test_27_legacy_analyze_mixed_valid_and_inconclusive(self):
         repo = SQLClinicalRepository()
         engine = DiagnosticEngine(repo)
         report = engine.analyze_report(
-            report_text="Fasting Blood Glucose: 95 mg/dL\nTechnical Metric A: 123\n",
+            report_text="Fasting Blood Glucose: 95 mg/dL\nALT: 25 U/L\nTechnical Metric A: 123\n",
             gender="Male",
             age=35,
         )
         self.assertEqual(report.health_score, 100)
-        self.assertEqual(report.normal_metrics, 1)
+        self.assertEqual(report.normal_metrics, 2)
         self.assertEqual(report.inconclusive_metrics, 1)
         self.assertNotIn("Optimal Physiological Baseline", report.risk_description)
         self.assertNotIn("All tested parameters", report.clinical_narrative)
         self.assertIn("inconclusive or unknown", report.clinical_narrative)
 
-    # 28. Existing valid clinical evaluation remains unchanged
+    # 28. Existing multi-marker valid clinical evaluation remains unchanged
     def test_28_legacy_analyze_valid_evaluation_unchanged(self):
         repo = SQLClinicalRepository()
         engine = DiagnosticEngine(repo)
         report = engine.analyze_report(
-            report_text="Fasting Blood Glucose: 95 mg/dL\n",
+            report_text="Fasting Blood Glucose: 95 mg/dL\nALT: 25 U/L\n",
             gender="Male",
             age=35,
         )
         self.assertEqual(report.health_score, 100)
         self.assertEqual(report.risk_level, "Low")
         self.assertEqual(report.risk_description, "Optimal Physiological Baseline")
-        self.assertEqual(report.normal_metrics, 1)
+        self.assertEqual(report.normal_metrics, 2)
         self.assertEqual(report.inconclusive_metrics, 0)
         self.assertIn("All tested parameters comfortably reside", report.clinical_narrative)
 

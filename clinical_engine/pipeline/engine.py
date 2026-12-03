@@ -538,22 +538,35 @@ class DiagnosticEngine:
                 physician_escalations=[],
             )
 
-        # Dynamic health index scoring computed strictly from evaluated biomarkers
-        score = 100 - (abnormal_count * 12) - (critical_count * 16)
-        score = max(30, min(100, score))
-
-        if critical_count > 0 or abnormal_count >= 3:
-            risk_level = "High"
-            risk_desc = "High Priority Attention Needed"
-        elif abnormal_count > 0:
-            risk_level = "Medium"
-            risk_desc = "Moderate Attention Needed"
-        elif inconclusive_count > 0:
-            risk_level = "Inconclusive"
-            risk_desc = "Evaluated Biomarkers Within Range (Inconclusive Items Present)"
+        # Dynamic health index scoring computed strictly from multiple evaluated biomarkers;
+        # a single evaluated biomarker cannot establish a patient-wide health score.
+        if evaluated_count == 1:
+            score: Optional[int] = None
+            if critical_count > 0:
+                risk_level = "High"
+                risk_desc = "High Priority Attention Needed (Single Critical Biomarker)"
+            elif abnormal_count > 0:
+                risk_level = "Inconclusive"
+                risk_desc = "Single-Biomarker Finding Flagged — Overall Assessment Inconclusive"
+            else:
+                risk_level = "Inconclusive"
+                risk_desc = "Single Biomarker Within Range — Overall Assessment Inconclusive"
         else:
-            risk_level = "Low"
-            risk_desc = "Optimal Physiological Baseline"
+            score = 100 - (abnormal_count * 12) - (critical_count * 16)
+            score = max(30, min(100, score))
+
+            if critical_count > 0 or abnormal_count >= 3:
+                risk_level = "High"
+                risk_desc = "High Priority Attention Needed"
+            elif abnormal_count > 0:
+                risk_level = "Medium"
+                risk_desc = "Moderate Attention Needed"
+            elif inconclusive_count > 0:
+                risk_level = "Inconclusive"
+                risk_desc = "Evaluated Biomarkers Within Range (Inconclusive Items Present)"
+            else:
+                risk_level = "Low"
+                risk_desc = "Optimal Physiological Baseline"
 
         protocols_applied = list(protocols_map.values())
         dietary: List[str] = []
@@ -597,7 +610,32 @@ class DiagnosticEngine:
             avoid = ["Avoid chronic sedentary habits, tobacco products, and excessive alcohol intake."]
             escalations = ["Discuss age-specific preventative screenings and baseline review timelines with your physician."]
 
-        if abnormal_count == 0 and inconclusive_count == 0:
+        if evaluated_count == 1:
+            if abnormal_count == 0 and inconclusive_count == 0:
+                narrative = (
+                    "Evaluated 1 clinical biomarker within its established physiological reference interval. "
+                    "A single observation cannot establish a patient-wide health score or overall risk assessment."
+                )
+            elif abnormal_count == 0:
+                narrative = (
+                    f"Evaluated 1 clinical biomarker within its established physiological reference interval; "
+                    f"{inconclusive_count} additional observation(s) remained inconclusive or unknown. "
+                    f"A single observation cannot establish a patient-wide health score or overall risk assessment."
+                )
+            else:
+                applied_ids_str = ", ".join(protocols_map.keys())
+                proto_clause = f" Applying evidence-based protocols: [{applied_ids_str}]." if applied_ids_str else ""
+                inc_clause = (
+                    f" {inconclusive_count} additional observation(s) remained inconclusive or unknown."
+                    if inconclusive_count > 0
+                    else ""
+                )
+                narrative = (
+                    f"Evaluated 1 clinical biomarker flagged outside its standard physiological interval "
+                    f"({critical_count} critical alert(s)).{proto_clause}{inc_clause} "
+                    f"A single observation cannot establish a patient-wide health score or overall risk assessment."
+                )
+        elif abnormal_count == 0 and inconclusive_count == 0:
             narrative = (
                 f"Analysis completed across {evaluated_count} evaluated clinical biomarkers. "
                 f"All tested parameters comfortably reside within established physiological reference intervals. "
@@ -624,12 +662,6 @@ class DiagnosticEngine:
                 f"{inconclusive_count} additional observation(s) remained inconclusive or unknown and were excluded from clinical evaluation. "
                 f"Applying evidence-based protocols: [{applied_ids_str}]. "
                 f"Review prioritized lifestyle guidelines and consult your healthcare provider."
-            )
-
-        if evaluated_count == 1:
-            narrative += (
-                " Note: This assessment reflects a single evaluated biomarker and does not "
-                "represent a comprehensive patient-wide panel."
             )
 
         return AnalysisReport(

@@ -208,9 +208,11 @@ class TestPhase422ClinicalExpansion(unittest.TestCase):
         })
         self.assertEqual(code, 200)
         self.assertEqual(res["abnormal_metrics"], 1)
+        self.assertIsNone(res["health_score"])
+        self.assertEqual(res["risk_level"], "Inconclusive")
         self.assertIn("PROTO-HEPATIC-INJURY-01", [p["protocol_id"] for p in res["protocols_applied"]])
         self.assertEqual(res["findings"][0]["diagnostic_alerts"], [])
-        self.assertIn("single evaluated biomarker", res["clinical_narrative"])
+        self.assertIn("single observation cannot establish", res["clinical_narrative"].lower())
 
     def test_10_low_tsh_triggers_thyroid_protocol(self):
         code, res = _post_analyze({
@@ -318,6 +320,39 @@ class TestPhase422ClinicalExpansion(unittest.TestCase):
         escalations = res["clinical_report"]["physician_escalations"]
         self.assertTrue(any("With Free T4 already measured" in q for q in escalations))
         self.assertFalse(any(q.startswith("Should free T4 and free T3") for q in escalations))
+
+    def test_16_single_biomarker_scoring_returns_null_health_score_and_inconclusive_risk(self):
+        # 1. Single elevated ALT -> health_score=None, risk_level=Inconclusive, protocol preserved
+        c1, r1 = _post_analyze({"query": "ALT: 72 U/L", "gender": "female", "age_years": 32})
+        self.assertEqual(c1, 200)
+        self.assertIsNone(r1["health_score"])
+        self.assertEqual(r1["risk_level"], "Inconclusive")
+        self.assertIn("PROTO-HEPATIC-INJURY-01", [p["protocol_id"] for p in r1["protocols_applied"]])
+
+        # 2. Single elevated TSH -> health_score=None, risk_level=Inconclusive, protocol preserved
+        c2, r2 = _post_analyze({"query": "TSH: 8.5 uIU/mL", "gender": "female", "age_years": 32})
+        self.assertEqual(c2, 200)
+        self.assertIsNone(r2["health_score"])
+        self.assertEqual(r2["risk_level"], "Inconclusive")
+        self.assertIn("PROTO-THYROID-DYSREG-01", [p["protocol_id"] for p in r2["protocols_applied"]])
+
+        # 3. Single normal glucose -> health_score=None, risk_level=Inconclusive (no 100 / Optimal Baseline)
+        c3, r3 = _post_analyze({"query": "Fasting Blood Glucose: 95 mg/dL", "gender": "female", "age_years": 32})
+        self.assertEqual(c3, 200)
+        self.assertIsNone(r3["health_score"])
+        self.assertEqual(r3["risk_level"], "Inconclusive")
+        self.assertNotIn("Optimal Physiological Baseline", r3["risk_description"])
+
+        # 4. Multiple evaluated biomarkers -> computed health_score and Low risk preserved
+        c4, r4 = _post_analyze({
+            "query": "Fasting Blood Glucose: 95 mg/dL\nALT: 25 U/L\nTSH: 2.0 uIU/mL",
+            "gender": "female",
+            "age_years": 32,
+        })
+        self.assertEqual(c4, 200)
+        self.assertEqual(r4["health_score"], 100)
+        self.assertEqual(r4["risk_level"], "Low")
+        self.assertEqual(r4["normal_metrics"], 3)
 
 
 if __name__ == "__main__":
