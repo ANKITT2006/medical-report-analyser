@@ -343,7 +343,7 @@ class TestPhase422ClinicalExpansion(unittest.TestCase):
         self.assertEqual(r3["risk_level"], "Inconclusive")
         self.assertNotIn("Optimal Physiological Baseline", r3["risk_description"])
 
-        # 4. Multiple evaluated biomarkers -> computed health_score and Low risk preserved
+        # 4. Multiple evaluated biomarkers with 0 inconclusive -> computed health_score=100 and Low risk preserved
         c4, r4 = _post_analyze({
             "query": "Fasting Blood Glucose: 95 mg/dL\nALT: 25 U/L\nTSH: 2.0 uIU/mL",
             "gender": "female",
@@ -353,6 +353,26 @@ class TestPhase422ClinicalExpansion(unittest.TestCase):
         self.assertEqual(r4["health_score"], 100)
         self.assertEqual(r4["risk_level"], "Low")
         self.assertEqual(r4["normal_metrics"], 3)
+        self.assertEqual(r4["inconclusive_metrics"], 0)
+
+        # 5. Multiple evaluated biomarkers with inconclusive items -> health_score=None and Inconclusive risk (never 100 + Inconclusive)
+        c5, r5 = _post_analyze({
+            "query": "Fasting Blood Glucose: 95 mg/dL\nALT: 25 U/L\nTSH: 2.0 uIU/mL\nDirect Bilirubin: 0.2 mg/dL",
+            "gender": "female",
+            "age_years": 32,
+        })
+        self.assertEqual(c5, 200)
+        self.assertIsNone(r5["health_score"])
+        self.assertEqual(r5["risk_level"], "Inconclusive")
+        self.assertEqual(r5["normal_metrics"], 3)
+        self.assertEqual(r5["inconclusive_metrics"], 1)
+
+        # 6. Single critical biomarker -> critical panic alert (risk_level=High) preserved with health_score=None
+        c6, r6 = _post_analyze({"query": "Hemoglobin: 6.5 g/dL", "gender": "male", "age_years": 32})
+        self.assertEqual(c6, 200)
+        self.assertIsNone(r6["health_score"])
+        self.assertEqual(r6["risk_level"], "High")
+        self.assertEqual(r6["critical_metrics"], 1)
 
 
 if __name__ == "__main__":

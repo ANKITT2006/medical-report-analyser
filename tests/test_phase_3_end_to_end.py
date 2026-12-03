@@ -629,7 +629,8 @@ class TestStep344EndToEndIntegration(unittest.TestCase):
             gender="Male",
             age=35,
         )
-        self.assertEqual(report.health_score, 100)
+        self.assertIsNone(report.health_score)
+        self.assertEqual(report.risk_level, "Inconclusive")
         self.assertEqual(report.normal_metrics, 2)
         self.assertEqual(report.inconclusive_metrics, 1)
         self.assertNotIn("Optimal Physiological Baseline", report.risk_description)

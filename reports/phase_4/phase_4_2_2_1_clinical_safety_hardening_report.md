@@ -44,7 +44,9 @@ Updated `provenance.publication_year` to verified article/edition dates without 
     - `ALT: 72 U/L` (`evaluated_count=1`): `health_score=None`, `risk_level="Inconclusive"`, `protocols_applied=["PROTO-HEPATIC-INJURY-01"]`, `diagnostic_alerts=[]`
     - `TSH: 8.5 uIU/mL` (`evaluated_count=1`): `health_score=None`, `risk_level="Inconclusive"`, `protocols_applied=["PROTO-THYROID-DYSREG-01"]`, `diagnostic_alerts=[]`
     - `Fasting Blood Glucose: 95 mg/dL` (`evaluated_count=1`): `health_score=None`, `risk_level="Inconclusive"`, `risk_description="Single Biomarker Within Range — Overall Assessment Inconclusive"`, `diagnostic_alerts=[]`
-    - Multi-marker report (`Fasting Blood Glucose: 95 mg/dL\nHbA1c: 5.4 %\nALT: 25 U/L\nTSH: 2.0 uIU/mL`, `evaluated_count=3`, `inconclusive_metrics=1`): `health_score=100`, `risk_level="Inconclusive"`, `diagnostic_alerts=[]`
+    - Multi-marker report with all items evaluated (`Fasting Blood Glucose: 95 mg/dL\nALT: 25 U/L\nTSH: 2.0 uIU/mL`, `evaluated_count=3`, `inconclusive_metrics=0`): `health_score=100`, `risk_level="Low"`, `diagnostic_alerts=[]`
+    - Multi-marker report with inconclusive item present (`Fasting Blood Glucose: 95 mg/dL\nALT: 25 U/L\nTSH: 2.0 uIU/mL\nDirect Bilirubin: 0.2 mg/dL`, `evaluated_count=3`, `inconclusive_metrics=1`): `health_score=None`, `risk_level="Inconclusive"`, `diagnostic_alerts=[]` (resolved previous contradiction where `health_score=100` was paired with `risk_level="Inconclusive"`)
+    - Single critical biomarker (`Hemoglobin: 6.5 g/dL`, `male`, `age_years=32`, `evaluated_count=1`, `critical_metrics=1`): `health_score=None`, `risk_level="High"` (critical panic alert preserved)
 - Preserved non-diagnostic behavior (`diagnostic_alerts=[]`, no autonomous diagnoses, no fabricated coverage threshold).
 
 ## 3. Regression Tests Added (`tests/test_phase_4_2_2_clinical_expansion.py`)
@@ -58,12 +60,12 @@ Added 9 new tests (`test_08`–`test_16`, bringing `test_phase_4_2_2_clinical_ex
 6. `test_13`: Repeated database seeding idempotency across all 11 tables on a temporary SQLite DB (`PRAGMA integrity_check = ok`).
 7. `test_14`: Provenance `publication_year` and `source_licensing_and_reuse` metadata validation.
 8. `test_15`: Context-aware `PROTO-THYROID-DYSREG-01` prompt suppression of redundant Free T4 request when `free_t4` is already evaluated.
-9. `test_16`: Single-biomarker scoring (`ALT: 72`, `TSH: 8.5`, `Fasting Blood Glucose: 95`) returning `health_score=None` and `risk_level="Inconclusive"`, while multi-marker evaluation (`3` markers) preserves `health_score=100` and `risk_level="Low"`.
+9. `test_16`: Single-biomarker scoring (`ALT: 72`, `TSH: 8.5`, `Fasting Blood Glucose: 95`) returning `health_score=None` and `risk_level="Inconclusive"`; multi-marker evaluation with `0` inconclusive items (`3` normal markers) returning `health_score=100` and `risk_level="Low"`; multi-marker evaluation with an inconclusive item (`3` normal + `1` inconclusive) returning `health_score=None` and `risk_level="Inconclusive"`; and single critical `Hemoglobin: 6.5 g/dL` preserving `risk_level="High"` with `health_score=None`.
 
 ## 4. Actual Validation Results
 
 - **Complete Test Suite** (`.\.venv\Scripts\python.exe -m unittest discover -v tests`):
-  - **Ran 245 tests in 38.169s — OK** (`failures=0`, `errors=0`, exit code `0`).
+  - **Ran 245 tests in 56.854s — OK** (`failures=0`, `errors=0`, exit code `0`).
 - **Phase 2 Validator** (`.\.venv\Scripts\python.exe scripts/validate_phase_2.py`):
   - **27 / 27 canonical biomarkers, 27 / 27 LOINC 2.83 codes, 33 reference intervals, 22 diagnostic cutoffs, 12 critical limits, 9 treatment targets, 28 risk tiers — 0 errors, 0 warnings** (exit code `0`).
 - **SQLite Integrity Check** (`PRAGMA integrity_check`): `ok` (exit code `0`).

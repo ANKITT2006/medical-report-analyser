@@ -16,7 +16,7 @@
         "scale_type": "Quantitative (Qn)",
         "method_type": "Enzymatic or Jaffe reaction IDMS-traceable"
       },
-      "aliases": ["serum creatinine", "creatinine", "creat", "s.creatinine"],
+      "aliases": ["serum creatinine", "creatinine", "creat", "s.creatinine", "scr", "s. creatinine"],
       "description": "Endogenous breakdown product of muscle creatine and phosphocreatine cleared almost exclusively via glomerular filtration without substantial tubular reabsorption.",
       "standard_unit": "mg/dL",
       "supported_alternative_units": [

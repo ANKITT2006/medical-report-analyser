@@ -292,7 +292,7 @@
         "scale_type": "Quantitative (Qn)",
         "method_type": "Automated count"
       },
-      "aliases": ["platelets", "platelet count", "plt", "thrombocytes"],
+      "aliases": ["platelets", "platelet count", "plt", "thrombocytes", "plt count", "thrombocyte count"],
       "description": "Circulating anucleate cellular fragments derived from bone marrow megakaryocytes essential for primary hemostatic plug formation.",
       "standard_unit": "/uL",
       "supported_alternative_units": [

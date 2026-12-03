@@ -552,19 +552,20 @@ class DiagnosticEngine:
                 risk_level = "Inconclusive"
                 risk_desc = "Single Biomarker Within Range — Overall Assessment Inconclusive"
         else:
-            score = 100 - (abnormal_count * 12) - (critical_count * 16)
-            score = max(30, min(100, score))
-
             if critical_count > 0 or abnormal_count >= 3:
+                score = max(30, min(100, 100 - (abnormal_count * 12) - (critical_count * 16)))
                 risk_level = "High"
                 risk_desc = "High Priority Attention Needed"
             elif abnormal_count > 0:
+                score = max(30, min(100, 100 - (abnormal_count * 12) - (critical_count * 16)))
                 risk_level = "Medium"
                 risk_desc = "Moderate Attention Needed"
             elif inconclusive_count > 0:
+                score = None
                 risk_level = "Inconclusive"
                 risk_desc = "Evaluated Biomarkers Within Range (Inconclusive Items Present)"
             else:
+                score = 100
                 risk_level = "Low"
                 risk_desc = "Optimal Physiological Baseline"
 

@@ -214,6 +214,14 @@ class UnitLexicalNormalizer:
         "cells/mcl": "/uL",
         "cells/µl": "/uL",
         "cells/μl": "/uL",
+        "/mm3": "/uL",
+        "/ mm3": "/uL",
+        "/mm^3": "/uL",
+        "/ mm^3": "/uL",
+        "cells/mm3": "/uL",
+        "cells / mm3": "/uL",
+        "cells/mm^3": "/uL",
+        "cells / mm^3": "/uL",
         "per microliter": "/uL",
 
         "mil/ul": "M/uL",
@@ -227,16 +235,28 @@ class UnitLexicalNormalizer:
 
         "k/ul": "x10^3/uL",
         "k / ul": "x10^3/uL",
+        "k/mcl": "x10^3/uL",
+        "k/µl": "x10^3/uL",
+        "k/μl": "x10^3/uL",
         "10^3/ul": "x10^3/uL",
         "10^3/mcl": "x10^3/uL",
         "10^3/µl": "x10^3/uL",
+        "10*3/ul": "x10^3/uL",
+        "10*3 / ul": "x10^3/uL",
+        "10*3/mcl": "x10^3/uL",
+        "10*3/µl": "x10^3/uL",
+        "10*3/μl": "x10^3/uL",
         "x10^3/ul": "x10^3/uL",
         "x10*3/ul": "x10^3/uL",
+        "x10*3 / ul": "x10^3/uL",
         "thousand/ul": "x10^3/uL",
 
         "x10^9/l": "x10^9/L",
         "10^9/l": "x10^9/L",
+        "10*9/l": "x10^9/L",
+        "10*9 / l": "x10^9/L",
         "x10*9/l": "x10^9/L",
+        "x10*9 / l": "x10^9/L",
 
         # Volumes & weights
         "fl": "fL",
@@ -257,9 +277,13 @@ class UnitLexicalNormalizer:
         "ml/min": "mL/min",
         "ml / min": "mL/min",
         "ml/min/1.73m^2": "mL/min/1.73m^2",
+        "ml/min/1.73 m^2": "mL/min/1.73m^2",
+        "ml / min / 1.73 m^2": "mL/min/1.73m^2",
+        "ml / min / 1.73m^2": "mL/min/1.73m^2",
         "ml/min/1.73m2": "mL/min/1.73m^2",
         "ml/min/1.73 m2": "mL/min/1.73m^2",
         "ml / min / 1.73 m2": "mL/min/1.73m^2",
+        "ml / min / 1.73m2": "mL/min/1.73m^2",
         "ml/min/1.73sqm": "mL/min/1.73m^2",
 
         # Hepatic enzymatic activities & thyroid hormones
@@ -284,6 +308,8 @@ class UnitLexicalNormalizer:
         "mu/l": "mIU/L",
     }
 
+    _SUPERSCRIPT_DIGIT_TRANS = str.maketrans("⁰¹²³⁴⁵⁶⁷⁸⁹", "0123456789")
+
     @classmethod
     def normalize_unit(cls, raw_unit: Optional[str]) -> Tuple[Optional[str], Optional[str]]:
         """
@@ -298,6 +324,14 @@ class UnitLexicalNormalizer:
         cleaned = raw_unit.strip()
         if not cleaned:
             return None, None
+
+        # Preserve base-10 Unicode superscript exponents (e.g. '10³/uL' -> '10^3/uL', '10⁹/L' -> '10^9/L')
+        # before NFKC collapses superscript digits into ordinary digits ('103/uL').
+        cleaned = re.sub(
+            r"(?<![0-9.])10([⁰¹²³⁴⁵⁶⁷⁸⁹]+)",
+            lambda m: f"10^{m.group(1).translate(cls._SUPERSCRIPT_DIGIT_TRANS)}",
+            cleaned,
+        )
 
         # Unicode NFKC normalization (turns various micro symbols like \u03bc and \u00b5 into standard forms)
         norm_text = unicodedata.normalize("NFKC", cleaned)

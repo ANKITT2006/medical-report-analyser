@@ -16,7 +16,7 @@
         "scale_type": "Quantitative (Qn)",
         "method_type": "Unspecified / Enzymatic"
       },
-      "aliases": ["total cholesterol", "cholesterol total", "serum cholesterol", "cholesterol"],
+      "aliases": ["total cholesterol", "cholesterol total", "serum cholesterol", "cholesterol", "tc", "t. chol", "t.chol"],
       "description": "Total circulating mass concentration of cholesterol sterols across all lipoprotein fractions (HDL, LDL, IDL, VLDL).",
       "standard_unit": "mg/dL",
       "supported_alternative_units": [
@@ -130,7 +130,7 @@
         "scale_type": "Quantitative (Qn)",
         "method_type": "Calculated (by Friedewald or Martin-Hopkins equation)"
       },
-      "aliases": ["ldl", "ldl cholesterol", "low density lipoprotein", "bad cholesterol", "ldl-c"],
+      "aliases": ["ldl", "ldl cholesterol", "low density lipoprotein", "bad cholesterol", "ldl-c", "ldl-cholesterol"],
       "description": "Cholesterol transported within atherogenic apolipoprotein B-100 particles directly implicated in vascular plaque accumulation.",
       "standard_unit": "mg/dL",
       "supported_alternative_units": [
@@ -264,7 +264,7 @@
         "scale_type": "Quantitative (Qn)",
         "method_type": "Direct enzymatic or precipitation"
       },
-      "aliases": ["hdl", "hdl cholesterol", "high density lipoprotein", "good cholesterol", "hdl-c"],
+      "aliases": ["hdl", "hdl cholesterol", "high density lipoprotein", "good cholesterol", "hdl-c", "hdl-cholesterol"],
       "description": "Cholesterol mass carried within high-density lipoproteins mediating reverse cholesterol transport from vascular tissue to hepatocytes.",
       "standard_unit": "mg/dL",
       "supported_alternative_units": [

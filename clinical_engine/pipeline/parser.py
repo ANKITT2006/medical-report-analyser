@@ -120,6 +120,9 @@ class DelimitedTextStrategy:
     Avoids reference ranges, dates, and non-biomarker metadata.
     """
 
+    COLON_EQ_PATTERN = re.compile(
+        r"^(?P<label>[A-Za-z0-9_\s\(\)\/\-\.]{2,40}?)\s*[:=]\s*(?P<rest>.+)$"
+    )
     DELIMITED_PATTERN = re.compile(
         r"^(?P<label>[A-Za-z0-9_\s\(\)\/\-\.]{2,40}?)\s*[:=\-]\s*(?P<rest>.+)$"
     )
@@ -148,7 +151,7 @@ class DelimitedTextStrategy:
             if METADATA_LABELS_PATTERN.match(line_str):
                 continue
 
-            match = cls.DELIMITED_PATTERN.match(line_str)
+            match = cls.COLON_EQ_PATTERN.match(line_str) or cls.DELIMITED_PATTERN.match(line_str)
             if not match:
                 continue
 
