@@ -56,16 +56,18 @@ class TestPhase423AliasAndUnitExpansion(unittest.TestCase):
 
     def test_01_every_newly_supported_alias_resolves_canonically(self):
         expected = {
-            "TC": "cholesterol_total",
             "T. Chol": "cholesterol_total",
             "T.Chol": "cholesterol_total",
             "LDL-Cholesterol": "ldl",
+            "LDL-C": "ldl",
             "HDL-Cholesterol": "hdl",
+            "HDL-C": "hdl",
             "SCr": "creatinine",
             "S. Creatinine": "creatinine",
             "PLT Count": "platelets",
             "Platelet Count": "platelets",
             "Thrombocyte Count": "platelets",
+            "WBC": "wbc",
         }
         for label, expected_metric_id in expected.items():
             bio, status, err = self.resolver.resolve(label)
@@ -74,8 +76,8 @@ class TestPhase423AliasAndUnitExpansion(unittest.TestCase):
 
     def test_02_case_and_whitespace_variations_for_new_aliases(self):
         variants = {
-            "tc": "cholesterol_total",
             "  t.   chol  ": "cholesterol_total",
+            "t.chol": "cholesterol_total",
             "ldl-cholesterol": "ldl",
             "  HDL-CHOLESTEROL ": "hdl",
             "scr": "creatinine",
@@ -89,10 +91,25 @@ class TestPhase423AliasAndUnitExpansion(unittest.TestCase):
             self.assertEqual(bio["metric_id"], expected_metric_id)
 
     def test_03_ambiguous_aliases_remain_rejected(self):
-        for ambiguous in ("Cr", "cr", "CR", "Glucose", "Blood Glucose", "Blood Sugar"):
+        for ambiguous in ("TC", "tc", "Tc", "Cr", "cr", "CR", "Glucose", "Blood Glucose", "Blood Sugar"):
             bio, status, _ = self.resolver.resolve(ambiguous)
             self.assertIsNone(bio)
             self.assertEqual(status, BiomarkerResolutionStatus.UNKNOWN)
+
+        # Ambiguous TC examples must remain unrecognized (neither cholesterol_total nor wbc)
+        for query in ("TC: 7500 /uL", "TC: 7500 K/uL", "TC: 200 mg/dL", "TC: 200"):
+            ext = DelimitedTextStrategy.extract_result(query)
+            self.assertEqual(len(ext.observations), 1)
+            norm = self.normalizer.normalize_observation(ext.observations[0])
+            self.assertEqual(norm.ingestion_status, IngestionStatus.UNKNOWN_BIOMARKER)
+            self.assertIsNone(norm.canonical_metric_id)
+
+            code, res = _post_analyze({"query": query, "gender": "male", "age_years": 35})
+            self.assertEqual(code, 200)
+            self.assertEqual(res["risk_level"], "Inconclusive")
+            self.assertIsNone(res["health_score"])
+            self.assertEqual(res["findings"][0]["status"], "Unknown Metric")
+            self.assertEqual(res["findings"][0]["metric_id"], "unknown_metric")
 
         # End-to-end /analyze also keeps "Cr" as Unknown without mapping to creatinine
         code, res = _post_analyze({"query": "Cr: 1.0 mg/dL", "gender": "male", "age_years": 35})
@@ -213,7 +230,7 @@ class TestPhase423AliasAndUnitExpansion(unittest.TestCase):
 
     def test_08_full_text_and_tabular_ingestion_compatibility(self):
         text_report = (
-            "TC: 180 mg/dL\n"
+            "T. Chol: 180 mg/dL\n"
             "LDL-Cholesterol: 90 mg/dL\n"
             "HDL-Cholesterol: 55 mg/dL\n"
             "SCr: 0.9 mg/dL\n"
@@ -252,7 +269,7 @@ class TestPhase423AliasAndUnitExpansion(unittest.TestCase):
         code, res = _post_analyze({
             "query": (
                 "Hemoglobin: 14.5 g/dL\n"
-                "TC: 185 mg/dL\n"
+                "T. Chol: 185 mg/dL\n"
                 "Fasting Blood Glucose: 92 mg/dL\n"
                 "SCr: 0.95 mg/dL\n"
                 "ALT: 25 U/L\n"

@@ -16,7 +16,7 @@
         "scale_type": "Quantitative (Qn)",
         "method_type": "Unspecified / Enzymatic"
       },
-      "aliases": ["total cholesterol", "cholesterol total", "serum cholesterol", "cholesterol", "tc", "t. chol", "t.chol"],
+      "aliases": ["total cholesterol", "cholesterol total", "serum cholesterol", "cholesterol", "t. chol", "t.chol"],
       "description": "Total circulating mass concentration of cholesterol sterols across all lipoprotein fractions (HDL, LDL, IDL, VLDL).",
       "standard_unit": "mg/dL",
       "supported_alternative_units": [
