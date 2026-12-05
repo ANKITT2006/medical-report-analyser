@@ -543,13 +543,18 @@ class DiagnosticEngine:
             "G4": "15-29 mL/min/1.73m^2",
             "G5": "< 15 mL/min/1.73m^2",
         }
-        ref_text = f"KDIGO {g_code} ({band_labels.get(g_code, standard_unit)})"
+        ref_text = (
+            f"KDIGO G2: Mildly Decreased GFR ({band_labels['G2']})"
+            if g_code == "G2"
+            else f"KDIGO {g_code} ({band_labels.get(g_code, standard_unit)})"
+        )
 
         safety_suffix = (
             "A single eGFR measurement cannot establish or exclude Chronic Kidney Disease (CKD); "
             "chronicity (>= 3 months) must be established via repeat assessment and clinical evaluation. "
-            "Urine albumin-to-creatinine ratio (uACR) is required for complete KDIGO GFR/albuminuria "
-            "risk classification (A1-A3 categories are not inferred because uACR is unavailable)."
+            "Urine albumin-to-creatinine ratio (uACR) and other kidney-damage markers are required for "
+            "complete KDIGO GFR/albuminuria risk classification (A1-A3 categories are not inferred "
+            "because uACR is unavailable)."
         )
 
         is_critical = False
@@ -566,10 +571,10 @@ class DiagnosticEngine:
                 f"without evidence regarding kidney damage. {safety_suffix}"
             )
         elif g_code == "G2":
-            status = MetricStatus.NORMAL
+            status = MetricStatus.MILDLY_DECREASED
             severity = SeverityLevel.OPTIMAL
             note = (
-                f"KDIGO GFR Category G2 ({band_labels['G2']}, mildly decreased). "
+                f"KDIGO GFR Category G2 ({band_labels['G2']}): Mildly decreased GFR. "
                 f"Describes GFR category only; does not label CKD without evidence of kidney damage. "
                 f"{safety_suffix}"
             )

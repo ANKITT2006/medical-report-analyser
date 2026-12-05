@@ -21,6 +21,7 @@ try:
 
     class MetricStatus(str, Enum):
         NORMAL = "Normal"
+        MILDLY_DECREASED = "Mildly Decreased"
         LOW = "Low"
         ELEVATED = "Elevated"
         CRITICAL_LOW = "Critical Low"
@@ -500,6 +501,7 @@ except ImportError:
 
     class MetricStatus(str, Enum):
         NORMAL = "Normal"
+        MILDLY_DECREASED = "Mildly Decreased"
         LOW = "Low"
         ELEVATED = "Elevated"
         CRITICAL_LOW = "Critical Low"

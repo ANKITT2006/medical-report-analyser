@@ -51,9 +51,9 @@ class TestPhase4241EgfrKdigoCategoryEvaluation(unittest.TestCase):
         boundary_cases = [
             (90.1, "G1", MetricStatus.NORMAL, False, False),
             (90.0, "G1", MetricStatus.NORMAL, False, False),
-            (89.99, "G2", MetricStatus.NORMAL, False, False),
-            (60.1, "G2", MetricStatus.NORMAL, False, False),
-            (60.0, "G2", MetricStatus.NORMAL, False, False),
+            (89.99, "G2", MetricStatus.MILDLY_DECREASED, False, False),
+            (60.1, "G2", MetricStatus.MILDLY_DECREASED, False, False),
+            (60.0, "G2", MetricStatus.MILDLY_DECREASED, False, False),
             (59.99, "G3a", MetricStatus.LOW, True, False),
             (45.1, "G3a", MetricStatus.LOW, True, False),
             (45.0, "G3a", MetricStatus.LOW, True, False),
@@ -73,6 +73,7 @@ class TestPhase4241EgfrKdigoCategoryEvaluation(unittest.TestCase):
             self.assertEqual(finding.is_abnormal, exp_abn, f"val={val}")
             self.assertEqual(finding.is_critical, exp_crit, f"val={val}")
             self.assertIn("uACR", finding.clinical_note)
+            self.assertIn("kidney-damage markers", finding.clinical_note)
             self.assertIn("3 months", finding.clinical_note)
             self.assertNotIn("A1", finding.clinical_note.split("A1-A3")[0])
 
@@ -87,7 +88,11 @@ class TestPhase4241EgfrKdigoCategoryEvaluation(unittest.TestCase):
             self.assertEqual(code, 200)
             f = res["findings"][0]
             self.assertEqual(f["clinical_category"], "G2", f"age={age}")
-            self.assertEqual(f["status"], "Normal", f"age={age}")
+            self.assertEqual(f["status"], "Mildly Decreased", f"age={age}")
+            self.assertNotEqual(f["status"], "Normal", f"age={age}")
+            self.assertIn("KDIGO G2: Mildly Decreased GFR", f["reference_range_text"])
+            self.assertIn("Mildly decreased GFR", f["clinical_note"])
+            self.assertIn("kidney-damage markers", f["clinical_note"])
             self.assertFalse(f["is_abnormal"])
             self.assertNotIn("90.0 - 130.0", f["reference_range_text"])
             self.assertNotIn("proof of healthy", f["clinical_note"].lower())
@@ -175,10 +180,21 @@ class TestPhase4241EgfrKdigoCategoryEvaluation(unittest.TestCase):
         )
         self.assertEqual(code, 200)
         report = res["clinical_report"]
-        self.assertEqual(report["normal_metrics"], 7)
+        self.assertEqual(report["total_metrics"], 7)
+        self.assertEqual(report["normal_metrics"], 6)
+        self.assertEqual(report["abnormal_metrics"], 0)
         self.assertEqual(report["inconclusive_metrics"], 0)
         egfr_f = next(f for f in report["findings"] if f["metric_id"] == "egfr")
         self.assertEqual(egfr_f["clinical_category"], "G2")
+        self.assertEqual(egfr_f["status"], "Mildly Decreased")
+
+    def test_07_frontend_renders_g2_mildly_decreased_never_plain_normal(self):
+        with open(os.path.join(PROJECT_ROOT, "website", "script.js"), "r", encoding="utf-8") as f:
+            js_src = f.read()
+        self.assertIn("KDIGO G2: Mildly Decreased GFR", js_src)
+        self.assertIn("badge-neutral", js_src)
+        self.assertIn("KDIGO Category: ${escapeHtml(m.clinicalCategory)}", js_src)
+        self.assertIn("escapeHtml(m.displayStatus || m.status)", js_src)
 
 
 if __name__ == "__main__":

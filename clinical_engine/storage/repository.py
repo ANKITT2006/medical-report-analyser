@@ -671,7 +671,7 @@ class SQLClinicalRepository(ClinicalRepository):
             cursor.execute("SELECT * FROM metric_critical_limits WHERE metric_id = ?", (metric_id,))
             return [
                 CriticalLimit(
-                    limit_id=r["critical_limit_id"],
+                    critical_limit_id=r["critical_limit_id"],
                     metric_id=r["metric_id"],
                     limit_type=CriticalLimitType(r["limit_type"]),
                     critical_low=r["critical_low"],

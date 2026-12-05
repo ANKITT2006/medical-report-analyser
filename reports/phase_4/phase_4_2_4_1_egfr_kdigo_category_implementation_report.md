@@ -20,7 +20,7 @@
 
 - Added `DiagnosticEngine._evaluate_egfr_kdigo_category(...)` using canonical `RiskTier` records from `SQLClinicalRepository.get_risk_tiers("egfr")`:
   - `G1`: `>= 90` (`Normal`, `is_abnormal=False`, `clinical_category="G1"`)
-  - `G2`: `>= 60 and < 90` (`Normal`, `is_abnormal=False`, `clinical_category="G2"`)
+  - `G2`: `>= 60 and < 90` (`Mildly Decreased` via `MetricStatus.MILDLY_DECREASED`, `is_abnormal=False`, `clinical_category="G2"`, `reference_range_text="KDIGO G2: Mildly Decreased GFR (60-89 mL/min/1.73m^2)"`)
   - `G3a`: `>= 45 and < 60` (`Low`, `is_abnormal=True`, `clinical_category="G3a"`)
   - `G3b`: `>= 30 and < 45` (`Low`, `is_abnormal=True`, `clinical_category="G3b"`)
   - `G4`: `>= 15 and < 30` (`Low`, `is_abnormal=True`, `clinical_category="G4"`)
@@ -32,7 +32,7 @@
 
 ## 3. Schema & Database Changes
 
-- **`clinical_engine/domain/schemas.py`:** Added optional `clinical_category: Optional[str] = None` to `ClinicalFinding` (both Pydantic `BaseModel` and dataclass fallback).
+- **`clinical_engine/domain/schemas.py`:** Added `MetricStatus.MILDLY_DECREASED = "Mildly Decreased"` and optional `clinical_category: Optional[str] = None` to `ClinicalFinding` (both Pydantic `BaseModel` and dataclass fallback).
 - **`clinical_engine/storage/repository.py`:** Added `resolve_metric_id(...)`, `get_risk_tiers(...)`, and `get_critical_limits(...)`.
 - **Database (`data/clinical_knowledge.db`):** No reference intervals, diagnostic thresholds, critical limits, risk tiers, conversions, or protocols were altered (`27` metrics, `125` aliases, `33` intervals, `28` risk tiers).
 
@@ -50,17 +50,17 @@
 
 ## 5. Frontend Presentation (`website/script.js`, `website/style.css`)
 
-- `mapBackendResponseToClientModel` maps `clinicalCategory: f.clinical_category || null`.
-- `renderBiomarkers` renders `<span class="badge badge-neutral">KDIGO Category: ${escapeHtml(m.clinicalCategory)}</span>` strictly inside the individual biomarker row, separated from `health_score`, `risk_level`, and `diagnostic_alerts`.
+- `mapBackendResponseToClientModel` maps `clinicalCategory: f.clinical_category || null` and sets `displayStatus = 'KDIGO G2: Mildly Decreased GFR'` with `statusClass = 'badge-neutral'` whenever `f.clinical_category === 'G2'` or `f.status === 'Mildly Decreased'`, ensuring `G2` is never displayed simply as `"Normal"`.
+- `renderBiomarkersTable` renders `<span class="badge badge-neutral">KDIGO Category: ${escapeHtml(m.clinicalCategory)}</span>` and `<span class="badge ${m.statusClass}">${escapeHtml(m.displayStatus || m.status)}</span>` strictly inside the individual biomarker row, separated from `health_score`, `risk_level`, and `diagnostic_alerts`.
 - Uses neutral slate styling (`.badge-neutral`), with **no** KDIGO risk-grid colors, **no** CGA risk classifications, and **no** claim that `G1`/`G2` proves healthy kidney function.
 
 ---
 
 ## 6. Clinical Safety Behavior
 
-- `G1` and `G2` describe the GFR category only without labeling CKD or proving healthy kidney function.
+- `G1` describes the GFR category only without labeling CKD or proving healthy kidney function; `G2` is explicitly presented as `Mildly Decreased` (`KDIGO G2: Mildly Decreased GFR`) without labeling CKD or presenting as plain `"Normal"`.
 - `G3a`–`G5` describe reduced GFR without autonomously diagnosing CKD and state that `>= 3 months` chronicity must be established.
-- All `G1`–`G5` findings state that a single eGFR measurement cannot establish or exclude CKD and that `uACR` is required for complete KDIGO GFR/albuminuria classification (`A1`–`A3` are never inferred).
+- All `G1`–`G5` findings state that a single eGFR measurement cannot establish or exclude CKD and that `uACR` and other kidney-damage markers are required for complete KDIGO GFR/albuminuria classification (`A1`–`A3` are never inferred).
 - `G5 (< 15)` preserves `CLINICAL_PRACTICE_ALERT_THRESHOLD` (`is_critical=True`, `risk_level="High"`).
 - Single non-critical eGFR observations (`G1`–`G4`) preserve `health_score=None` and `risk_level="Inconclusive"`.
 
@@ -68,10 +68,10 @@
 
 ## 7. Regression Tests & Actual Validation Outputs
 
-- **New Test Suite (`tests/test_phase_4_2_4_1_egfr_kdigo.py`):** 6 test methods (`test_01`–`test_06`) covering all 6 KDIGO categories, exact boundaries (`90`, `60`, `45`, `30`, `15` and `±0.01`/`±0.1`), ages `32`/`40`/`65`/`90`, missing age, missing pregnancy context, pregnant status, invalid units/values, `G5` critical alert, single-eGFR scoring safety, and 6-panel + `/analyze-document` integration.
+- **New Test Suite (`tests/test_phase_4_2_4_1_egfr_kdigo.py`):** 7 test methods (`test_01`–`test_07`) covering all 6 KDIGO categories, exact boundaries (`90`, `60`, `45`, `30`, `15` and `±0.01`/`±0.1`), ages `32`/`40`/`65`/`90`, `G2` `"Mildly Decreased"` / `"KDIGO G2: Mildly Decreased GFR"` API & frontend presentation, missing age, missing pregnancy context, pregnant status, invalid units/values, `G5` critical alert, single-eGFR scoring safety, and 6-panel + `/analyze-document` integration.
 - **Updated Phase 4.2.1 Test (`tests/test_phase_4_2_1_contract_alignment.py`):** Updated `test_05` for age `45` eGFR `G1` evaluation.
 - **Full Unittest Suite** (`.\.venv\Scripts\python.exe -m unittest discover -v tests`):
-  - **Ran 260 tests in 64.056s — OK** (`failures=0`, `errors=0`, exit code `0`).
+  - **Ran 261 tests in 49.699s — OK** (`failures=0`, `errors=0`, exit code `0`).
 - **Phase 2 Clinical Validator** (`.\.venv\Scripts\python.exe scripts/validate_phase_2.py`):
   - **27 / 27 canonical biomarkers, 27 / 27 LOINC 2.83 codes, 33 reference intervals, 22 diagnostic cutoffs, 12 critical limits, 9 treatment targets, 28 risk tiers — 0 errors, 0 warnings** (exit code `0`).
 - **Repeated Seeding & SQLite Integrity Check** (`scripts/seed_clinical_data.py` × 2 + `PRAGMA integrity_check`):
@@ -79,7 +79,7 @@
 - **Dependency Check** (`.\.venv\Scripts\python.exe -m pip check`):
   - `No broken requirements found.` (exit code `0`).
 - **Frontend Production Build** (`npx vite build website`):
-  - `5 modules transformed`, `built in 377ms` (`website/dist/index.html` `40.74 kB`, exit code `0`).
+  - `5 modules transformed`, `built in 402ms` (`website/dist/index.html` `40.74 kB`, exit code `0`).
 
 ---
 

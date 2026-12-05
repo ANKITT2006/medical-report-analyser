@@ -283,9 +283,15 @@ function mapBackendResponseToClientModel(data) {
 
         if (isCritical || f.status.includes('Critical')) {
             statusClass = 'badge-danger';
+        } else if (f.status === 'Mildly Decreased' || f.clinical_category === 'G2') {
+            statusClass = 'badge-neutral';
         } else if (isAbnormal || f.status === 'Low' || f.status === 'Elevated') {
             statusClass = 'badge-warning';
         }
+
+        const displayStatus = (f.clinical_category === 'G2' || f.status === 'Mildly Decreased')
+            ? 'KDIGO G2: Mildly Decreased GFR'
+            : f.status;
 
         return {
             name: f.biomarker_name,
@@ -294,6 +300,7 @@ function mapBackendResponseToClientModel(data) {
             rangeText: f.reference_range_text,
             gaugePercent: f.gauge_percent,
             status: f.status,
+            displayStatus: displayStatus,
             statusClass: statusClass,
             isAbnormal: isAbnormal,
             isCritical: isCritical,
@@ -620,7 +627,7 @@ function renderBiomarkersTable(markers, filter) {
                 </div>
             </td>
             <td>
-                <span class="badge ${m.statusClass}">${escapeHtml(m.status)}</span>
+                <span class="badge ${m.statusClass}">${escapeHtml(m.displayStatus || m.status)}</span>
             </td>
         `;
         tbody.appendChild(tr);
