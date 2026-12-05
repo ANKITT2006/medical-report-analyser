@@ -2,7 +2,7 @@
 
 A schema-driven clinical decision support prototype that extracts laboratory observations from uploaded documents or pasted lab text, normalizes units and biomarker aliases against a canonical SQLite clinical database, and evaluates adult reference intervals and diagnostic thresholds.
 
-> **Disclaimer:** MediPulse AI is an educational and demonstrational prototype designed for health literacy and accessibility. It is **not** a substitute for professional medical advice, diagnosis, or clinical treatment. Always consult a licensed healthcare professional.
+> **Disclaimer:** MediPulse AI is an educational and demonstrational prototype designed for health literacy and accessibility. It is **not** a substitute for professional medical advice, diagnosis or clinical treatment. Always consult a licensed healthcare professional.
 
 ---
 
