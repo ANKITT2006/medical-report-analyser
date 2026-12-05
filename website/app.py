@@ -471,6 +471,10 @@ class MedicalReportHandler(BaseHTTPRequestHandler):
                     report_text=query,
                     gender=gender,
                     age=age_val,
+                    is_pregnant=_parse_optional_bool(data.get("is_pregnant")),
+                    pregnancy_status=data.get("pregnancy_status") or None,
+                    gestational_age_weeks=data.get("gestational_age_weeks"),
+                    gestational_trimester=data.get("gestational_trimester"),
                 )
                 self._send_json(200, analysis_report.to_dict())
             except Exception as e:

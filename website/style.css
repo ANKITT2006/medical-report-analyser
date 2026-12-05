@@ -642,6 +642,12 @@ ul {
     border: 1px solid rgba(14, 165, 233, 0.3);
 }
 
+.badge-neutral {
+    background: rgba(100, 116, 139, 0.12);
+    color: #334155;
+    border: 1px solid rgba(100, 116, 139, 0.28);
+}
+
 .section-title-wrap {
     margin-bottom: 2.75rem;
 }

@@ -298,7 +298,8 @@ function mapBackendResponseToClientModel(data) {
             isAbnormal: isAbnormal,
             isCritical: isCritical,
             description: f.clinical_note || '',
-            category: f.category
+            category: f.category,
+            clinicalCategory: f.clinical_category || null
         };
     });
 
@@ -598,7 +599,7 @@ function renderBiomarkersTable(markers, filter) {
         const tr = document.createElement('tr');
         tr.innerHTML = `
             <td class="marker-name-cell">
-                <strong>${escapeHtml(m.name)}</strong>
+                <strong>${escapeHtml(m.name)}</strong>${m.clinicalCategory ? ` <span class="badge badge-neutral">KDIGO Category: ${escapeHtml(m.clinicalCategory)}</span>` : ''}
                 <span class="marker-desc-sub">${escapeHtml(m.description)}</span>
             </td>
             <td class="marker-value-cell">

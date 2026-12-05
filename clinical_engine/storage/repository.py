@@ -617,6 +617,77 @@ class SQLClinicalRepository(ClinicalRepository):
         finally:
             conn.close()
 
+    def resolve_metric_id(self, test_name_or_code: str) -> Optional[str]:
+        """Resolve a test name, alias, metric_id, or LOINC code to its canonical metric_id."""
+        if not test_name_or_code or not str(test_name_or_code).strip():
+            return None
+        cleaned = str(test_name_or_code).strip().lower()
+        conn = self._get_connection()
+        try:
+            cursor = conn.cursor()
+            cursor.execute("""
+                SELECT metric_id FROM metric_aliases WHERE LOWER(alias) = ?
+                UNION
+                SELECT metric_id FROM lab_metrics WHERE LOWER(metric_id) = ? OR LOWER(canonical_name) = ? OR loinc_code = ?
+                LIMIT 1
+            """, (cleaned, cleaned, cleaned, str(test_name_or_code).strip()))
+            row = cursor.fetchone()
+            return row["metric_id"] if row else None
+        finally:
+            conn.close()
+
+    def get_risk_tiers(self, metric_id: str) -> List[RiskTier]:
+        """Fetch all risk/staging classification tiers for metric ordered by lower_bound descending."""
+        conn = self._get_connection()
+        try:
+            cursor = conn.cursor()
+            cursor.execute(
+                "SELECT * FROM metric_risk_thresholds WHERE metric_id = ? ORDER BY COALESCE(lower_bound, -1e9) DESC",
+                (metric_id,),
+            )
+            return [
+                RiskTier(
+                    risk_id=r["risk_id"],
+                    metric_id=r["metric_id"],
+                    tier_name=r["tier_name"],
+                    tier_description=r["tier_description"],
+                    lower_bound=r["lower_bound"],
+                    upper_bound=r["upper_bound"],
+                    unit=r["unit"],
+                    clinical_significance=r["clinical_significance"],
+                    source_classification=r["source_classification"],
+                    verification_status=r["verification_status"],
+                )
+                for r in cursor.fetchall()
+            ]
+        finally:
+            conn.close()
+
+    def get_critical_limits(self, metric_id: str) -> List[CriticalLimit]:
+        """Fetch all configured critical limits for metric."""
+        conn = self._get_connection()
+        try:
+            cursor = conn.cursor()
+            cursor.execute("SELECT * FROM metric_critical_limits WHERE metric_id = ?", (metric_id,))
+            return [
+                CriticalLimit(
+                    limit_id=r["critical_limit_id"],
+                    metric_id=r["metric_id"],
+                    limit_type=CriticalLimitType(r["limit_type"]),
+                    critical_low=r["critical_low"],
+                    critical_high=r["critical_high"],
+                    unit=r["unit"],
+                    clinical_urgency=r["clinical_urgency"],
+                    institutional_note=r["institutional_note"],
+                    source_reference=r["source_reference"],
+                    verification_status=r["verification_status"],
+                    institutional_identifier=r["institutional_identifier"],
+                )
+                for r in cursor.fetchall()
+            ]
+        finally:
+            conn.close()
+
     def get_clinical_context(self, metric_id: str) -> Optional[ClinicalContext]:
         """Fetch fasting, methodology, and provenance context for metric."""
         conn = self._get_connection()

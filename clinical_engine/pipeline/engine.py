@@ -117,6 +117,35 @@ class DiagnosticEngine:
 
         # Handle inconclusive demographic or pregnancy halt
         if not selection.is_conclusive or not selection.interval:
+            # Phase 4.2.4.1: For eGFR in supported non-pregnant adults aged 18-120 (including 40+),
+            # route to KDIGO G1-G5 category-based evaluation instead of halting on the 18-39 young-adult benchmark.
+            if (
+                selection.inconclusive_code == "AGE_OUT_OF_BOUNDS"
+                and patient.age_years is not None
+                and 18.0 <= patient.age_years <= 120.0
+                and hasattr(self.repository, "resolve_metric_id")
+                and self.repository.resolve_metric_id(raw_label) == "egfr"
+            ):
+                if patient.biological_sex is None and patient.is_pregnant is None:
+                    return ClinicalFinding(
+                        metric_id="egfr",
+                        biomarker_name=raw_label,
+                        category="Uncategorized",
+                        detected_value=detected_val,
+                        unit=raw_unit or "N/A",
+                        reference_range_text="Inconclusive Context",
+                        status=MetricStatus.INCONCLUSIVE,
+                        severity=SeverityLevel.INCONCLUSIVE,
+                        gauge_percent=50,
+                        is_abnormal=False,
+                        is_critical=False,
+                        clinical_note=(
+                            "Biological sex and pregnancy status are unstated; "
+                            "non-pregnant adult status cannot be presumed for eGFR."
+                        ),
+                    )
+                return self._evaluate_egfr_kdigo_category(raw_label, detected_val, raw_unit)
+
             return ClinicalFinding(
                 metric_id=raw_label.lower().replace(" ", "_"),
                 biomarker_name=raw_label,
@@ -131,6 +160,29 @@ class DiagnosticEngine:
                 is_critical=False,
                 clinical_note=selection.inconclusive_reason or "Insufficient demographic context."
             )
+
+        # Phase 4.2.4.1: Also route eGFR for ages 18-39 through the unified KDIGO G1-G5 category evaluator
+        # so there is zero contradiction between 18-39 and 40+ adult evaluations.
+        if selection.interval.metric_id == "egfr":
+            if patient.biological_sex is None and patient.is_pregnant is None:
+                return ClinicalFinding(
+                    metric_id="egfr",
+                    biomarker_name=raw_label,
+                    category="Uncategorized",
+                    detected_value=detected_val,
+                    unit=raw_unit or "N/A",
+                    reference_range_text="Inconclusive Context",
+                    status=MetricStatus.INCONCLUSIVE,
+                    severity=SeverityLevel.INCONCLUSIVE,
+                    gauge_percent=50,
+                    is_abnormal=False,
+                    is_critical=False,
+                    clinical_note=(
+                        "Biological sex and pregnancy status are unstated; "
+                        "non-pregnant adult status cannot be presumed for eGFR."
+                    ),
+                )
+            return self._evaluate_egfr_kdigo_category(raw_label, detected_val, raw_unit)
 
         interval = selection.interval
         crit_limit = selection.critical_limit
@@ -352,6 +404,251 @@ class DiagnosticEngine:
             diagnostic_alerts=diagnostic_alerts,
             critical_alert_info=crit_alert_info,
             conversion_applied=conversion_info
+        )
+
+    def _evaluate_egfr_kdigo_category(
+        self,
+        raw_label: str,
+        detected_val: Optional[float],
+        raw_unit: Optional[str],
+    ) -> ClinicalFinding:
+        """
+        Evaluates eGFR for supported non-pregnant adults (18-120 years) using KDIGO 2024
+        G1-G5 RiskTier categories without fabricating 40+ normal reference intervals
+        or autonomously diagnosing CKD from a single observation.
+        """
+        standard_unit = "mL/min/1.73m^2"
+        metric_id = "egfr"
+
+        if detected_val is None or math.isnan(detected_val):
+            return ClinicalFinding(
+                metric_id=metric_id,
+                biomarker_name=raw_label,
+                category="KFT",
+                detected_value=None,
+                unit=standard_unit,
+                reference_range_text="KDIGO G1-G5 Category Evaluation",
+                status=MetricStatus.INCONCLUSIVE,
+                severity=SeverityLevel.INCONCLUSIVE,
+                gauge_percent=50,
+                is_abnormal=False,
+                is_critical=False,
+                clinical_note="Non-numeric or inconclusive eGFR value parsed from report.",
+            )
+
+        if detected_val < 0:
+            return ClinicalFinding(
+                metric_id=metric_id,
+                biomarker_name=raw_label,
+                category="KFT",
+                detected_value=detected_val,
+                unit=raw_unit or standard_unit,
+                reference_range_text="KDIGO G1-G5 Category Evaluation",
+                status=MetricStatus.INCONCLUSIVE,
+                severity=SeverityLevel.INCONCLUSIVE,
+                gauge_percent=50,
+                is_abnormal=False,
+                is_critical=False,
+                clinical_note="Invalid negative eGFR value; eGFR cannot be negative.",
+            )
+
+        if not raw_unit or not str(raw_unit).strip():
+            return ClinicalFinding(
+                metric_id=metric_id,
+                biomarker_name=raw_label,
+                category="KFT",
+                detected_value=detected_val,
+                unit="N/A",
+                reference_range_text="KDIGO G1-G5 Category Evaluation",
+                status=MetricStatus.INCONCLUSIVE,
+                severity=SeverityLevel.INCONCLUSIVE,
+                gauge_percent=50,
+                is_abnormal=False,
+                is_critical=False,
+                clinical_note=(
+                    f"Missing unit for '{raw_label}'. Standard canonical unit is "
+                    f"'{standard_unit}'. Numerical comparison rejected."
+                ),
+            )
+
+        from clinical_engine.pipeline.normalizer import UnitLexicalNormalizer
+        norm_unit, _ = UnitLexicalNormalizer.normalize_unit(raw_unit)
+        effective_unit = norm_unit if norm_unit is not None else raw_unit.strip()
+        eval_value = detected_val
+        conversion_info = None
+
+        if effective_unit != standard_unit:
+            unit_conv = (
+                self.repository.get_unit_conversion(metric_id, effective_unit)
+                if hasattr(self.repository, "get_unit_conversion")
+                else None
+            )
+            if not unit_conv:
+                return ClinicalFinding(
+                    metric_id=metric_id,
+                    biomarker_name=raw_label,
+                    category="KFT",
+                    detected_value=detected_val,
+                    unit=raw_unit,
+                    reference_range_text="KDIGO G1-G5 Category Evaluation",
+                    status=MetricStatus.INCONCLUSIVE,
+                    severity=SeverityLevel.INCONCLUSIVE,
+                    gauge_percent=50,
+                    is_abnormal=False,
+                    is_critical=False,
+                    clinical_note=(
+                        f"Unsupported unit '{raw_unit}'. Standard canonical unit is "
+                        f"'{standard_unit}'. Numerical comparison rejected."
+                    ),
+                )
+            res = convert_laboratory_value(
+                detected_value=detected_val,
+                incoming_unit=effective_unit,
+                standard_unit=standard_unit,
+                conversion_type=unit_conv.conversion_type,
+                handler_name=unit_conv.handler_function_name,
+                factor=unit_conv.conversion_factor,
+                formula_str=unit_conv.canonical_conversion_formula,
+            )
+            eval_value = res["converted_value"]
+            conversion_info = res.get("audit")
+
+        tiers = (
+            self.repository.get_risk_tiers(metric_id)
+            if hasattr(self.repository, "get_risk_tiers")
+            else []
+        )
+        matched_tier = None
+        for tier in tiers:
+            lb = tier.lower_bound if tier.lower_bound is not None else 0.0
+            if eval_value >= lb:
+                matched_tier = tier
+                break
+        if matched_tier is None and tiers:
+            matched_tier = tiers[-1]
+
+        g_code = matched_tier.tier_name.split()[0] if matched_tier else (
+            "G1" if eval_value >= 90 else
+            "G2" if eval_value >= 60 else
+            "G3a" if eval_value >= 45 else
+            "G3b" if eval_value >= 30 else
+            "G4" if eval_value >= 15 else "G5"
+        )
+
+        band_labels = {
+            "G1": ">= 90 mL/min/1.73m^2",
+            "G2": "60-89 mL/min/1.73m^2",
+            "G3a": "45-59 mL/min/1.73m^2",
+            "G3b": "30-44 mL/min/1.73m^2",
+            "G4": "15-29 mL/min/1.73m^2",
+            "G5": "< 15 mL/min/1.73m^2",
+        }
+        ref_text = f"KDIGO {g_code} ({band_labels.get(g_code, standard_unit)})"
+
+        safety_suffix = (
+            "A single eGFR measurement cannot establish or exclude Chronic Kidney Disease (CKD); "
+            "chronicity (>= 3 months) must be established via repeat assessment and clinical evaluation. "
+            "Urine albumin-to-creatinine ratio (uACR) is required for complete KDIGO GFR/albuminuria "
+            "risk classification (A1-A3 categories are not inferred because uACR is unavailable)."
+        )
+
+        is_critical = False
+        is_abnormal = False
+        crit_alert_info = None
+        diagnostic_alerts: List[str] = []
+
+        if g_code == "G1":
+            status = MetricStatus.NORMAL
+            severity = SeverityLevel.OPTIMAL
+            note = (
+                f"KDIGO GFR Category G1 ({band_labels['G1']}). "
+                f"Describes GFR category only; does not label CKD or prove healthy kidney function "
+                f"without evidence regarding kidney damage. {safety_suffix}"
+            )
+        elif g_code == "G2":
+            status = MetricStatus.NORMAL
+            severity = SeverityLevel.OPTIMAL
+            note = (
+                f"KDIGO GFR Category G2 ({band_labels['G2']}, mildly decreased). "
+                f"Describes GFR category only; does not label CKD without evidence of kidney damage. "
+                f"{safety_suffix}"
+            )
+        elif g_code in ("G3a", "G3b", "G4"):
+            status = MetricStatus.LOW
+            severity = SeverityLevel.MILD_LOW
+            is_abnormal = True
+            note = (
+                f"KDIGO GFR Category {g_code} ({band_labels[g_code]}, reduced GFR). "
+                f"Does not automatically diagnose CKD; chronicity (>= 3 months) must be established. "
+                f"{safety_suffix}"
+            )
+        else:
+            # G5 (< 15): Preserve existing CLINICAL_PRACTICE_ALERT_THRESHOLD behavior
+            status = MetricStatus.CRITICAL_LOW
+            severity = SeverityLevel.CRITICAL_LOW
+            is_abnormal = True
+            is_critical = True
+            crit_limits = (
+                self.repository.get_critical_limits(metric_id)
+                if hasattr(self.repository, "get_critical_limits")
+                else []
+            )
+            crit_limit = next(
+                (cl for cl in crit_limits if cl.limit_type == CriticalLimitType.CLINICAL_PRACTICE_ALERT_THRESHOLD),
+                crit_limits[0] if crit_limits else None,
+            )
+            if crit_limit is not None:
+                crit_alert_info = {
+                    "limit_type": crit_limit.limit_type.value,
+                    "institutional_note": crit_limit.institutional_note,
+                    "urgency": crit_limit.clinical_urgency,
+                    "is_actionable_critical": True,
+                }
+            note = (
+                f"Urgent alert: KDIGO GFR Category G5 ({band_labels['G5']}, kidney failure threshold). "
+                f"Does not automatically diagnose CKD from a single result; chronicity (>= 3 months) "
+                f"must be established and urgent nephrology evaluation is warranted. {safety_suffix}"
+            )
+
+        if hasattr(self.repository, "get_diagnostic_thresholds"):
+            for dt in self.repository.get_diagnostic_thresholds(metric_id):
+                matched = False
+                if dt.comparison_operator == ">=" and eval_value >= dt.cutoff_value:
+                    matched = True
+                elif dt.comparison_operator == ">" and eval_value > dt.cutoff_value:
+                    matched = True
+                elif dt.comparison_operator == "<=" and eval_value <= dt.cutoff_value:
+                    matched = True
+                elif dt.comparison_operator == "<" and eval_value < dt.cutoff_value:
+                    matched = True
+                if matched:
+                    repeat_txt = " (Requires repeat confirmation >= 3 months for CKD chronicity)" if dt.requires_repeat_confirmation else ""
+                    diagnostic_alerts.append(
+                        f"CLINICAL DECISION SUPPORT ALERT: Meets guideline threshold for "
+                        f"{dt.condition_name} ({dt.comparison_operator} {dt.cutoff_value} {dt.unit})"
+                        f"{repeat_txt}. Clinical evaluation required; not an autonomous diagnosis."
+                    )
+
+        gauge_pos = self.calculate_gauge_percent(eval_value, 60.0, 120.0, crit_low=15.0, crit_high=130.0)
+
+        return ClinicalFinding(
+            metric_id=metric_id,
+            biomarker_name=raw_label,
+            category="KFT",
+            detected_value=eval_value,
+            unit=standard_unit,
+            reference_range_text=ref_text,
+            status=status,
+            severity=severity,
+            gauge_percent=gauge_pos,
+            is_abnormal=is_abnormal,
+            is_critical=is_critical,
+            clinical_note=note,
+            associated_protocol_ids=[],
+            diagnostic_alerts=diagnostic_alerts,
+            critical_alert_info=crit_alert_info,
+            conversion_applied=conversion_info,
+            clinical_category=g_code,
         )
 
     def analyze_report(

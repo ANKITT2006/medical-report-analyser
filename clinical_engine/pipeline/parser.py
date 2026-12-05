@@ -834,7 +834,7 @@ class ClinicalReportParser:
     """
 
     OBSERVATION_PATTERN = re.compile(
-        r"(?P<label>[A-Za-z0-9_\s\(\)\/\-\.]{2,40}?)\s*[:=\-]\s*(?P<value>[+\-]?[0-9]+(?:,[0-9]{3})*(?:\.[0-9]+)?)\s*(?P<unit>[A-Za-z\/%µu\^0-9\-\*]+)?",
+        r"(?P<label>[A-Za-z0-9_\s\(\)\/\-\.]{2,40}?)\s*[:=\-]\s*(?P<value>[+\-]?[0-9]+(?:,[0-9]{3})*(?:\.[0-9]+)?)\s*(?P<unit>[A-Za-z\/%µμu\^0-9\-\*\.⁰¹²³⁴⁵⁶⁷⁸⁹]+)?",
         re.IGNORECASE
     )
 

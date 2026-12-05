@@ -455,6 +455,7 @@ try:
         diagnostic_alerts: List[str] = Field(default_factory=list)
         critical_alert_info: Optional[Dict[str, Any]] = None
         conversion_applied: Optional[Dict[str, Any]] = None
+        clinical_category: Optional[str] = None
 
         def to_dict(self) -> Dict[str, Any]:
             if hasattr(self, "model_dump"):
@@ -932,6 +933,7 @@ except ImportError:
         diagnostic_alerts: List[str] = field(default_factory=list)
         critical_alert_info: Optional[Dict[str, Any]] = None
         conversion_applied: Optional[Dict[str, Any]] = None
+        clinical_category: Optional[str] = None
 
         def to_dict(self) -> Dict[str, Any]:
             return asdict(self)

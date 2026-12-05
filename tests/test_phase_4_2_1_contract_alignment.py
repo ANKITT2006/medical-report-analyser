@@ -124,15 +124,17 @@ class TestPhase421AgeContract(unittest.TestCase):
             self.assertEqual(res_d["error"]["code"], "AGE_OUT_OF_SUPPORTED_RANGE")
             self.assertIsNone(res_d["clinical_report"])
 
-    def test_05_age_45_valid_for_glucose_inconclusive_for_egfr_18_to_39_limit(self):
+    def test_05_age_45_valid_for_glucose_and_egfr_kdigo_category(self):
         code_a, res_a = _post_analyze({
             "query": "Fasting Blood Glucose: 95 mg/dL\neGFR: 95 mL/min",
             "gender": "male",
             "age_years": 45,
         })
         self.assertEqual(code_a, 200)
-        self.assertEqual(res_a["normal_metrics"], 1)
-        self.assertEqual(res_a["inconclusive_metrics"], 1)
+        self.assertEqual(res_a["normal_metrics"], 2)
+        self.assertEqual(res_a["inconclusive_metrics"], 0)
+        egfr_finding = next(f for f in res_a["findings"] if f["metric_id"] == "egfr")
+        self.assertEqual(egfr_finding["clinical_category"], "G1")
 
 
 class TestPhase421CategoryAndReadmeAlignment(unittest.TestCase):
