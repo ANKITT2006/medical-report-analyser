@@ -24,7 +24,9 @@ from clinical_engine.domain.schemas import (
     CriticalLimitType,
     NormalizedObservation,
     IngestionStatus,
+    ThresholdApplicabilityStatus,
 )
+from clinical_engine.pipeline.selector import DeterministicClinicalSelector
 
 class DiagnosticEngine:
     """Clinical Decision Support Engine with zero hardcoded clinical reference tables."""
@@ -371,21 +373,40 @@ class DiagnosticEngine:
         # Check Diagnostic Thresholds (Guideline alerts; NOT autonomous diagnoses)
         if hasattr(self.repository, "get_diagnostic_thresholds"):
             thresholds = self.repository.get_diagnostic_thresholds(metric_id)
-            for dt in thresholds:
-                matched = False
-                if dt.comparison_operator == ">=" and eval_value >= dt.cutoff_value:
-                    matched = True
-                elif dt.comparison_operator == ">" and eval_value > dt.cutoff_value:
-                    matched = True
-                elif dt.comparison_operator == "<=" and eval_value <= dt.cutoff_value:
-                    matched = True
-                elif dt.comparison_operator == "<" and eval_value < dt.cutoff_value:
-                    matched = True
+            if thresholds:
+                th_result = DeterministicClinicalSelector.select_applicable_thresholds(thresholds, patient)
+                if th_result.status == ThresholdApplicabilityStatus.APPLICABLE:
+                    for dt in th_result.applicable_thresholds:
+                        matched = False
+                        if dt.comparison_operator == ">=" and eval_value >= dt.cutoff_value:
+                            matched = True
+                        elif dt.comparison_operator == ">" and eval_value > dt.cutoff_value:
+                            matched = True
+                        elif dt.comparison_operator == "<=" and eval_value <= dt.cutoff_value:
+                            matched = True
+                        elif dt.comparison_operator == "<" and eval_value < dt.cutoff_value:
+                            matched = True
 
-                if matched:
-                    repeat_txt = " (Requires repeat confirmation on separate day)" if dt.requires_repeat_confirmation else ""
-                    alert = f"CLINICAL DECISION SUPPORT ALERT: Meets guideline threshold for {dt.condition_name} ({dt.comparison_operator} {dt.cutoff_value} {dt.unit}){repeat_txt}. Clinical evaluation required; not an autonomous diagnosis."
-                    diagnostic_alerts.append(alert)
+                        if matched:
+                            timeframe_txt = f" ({dt.confirmation_timeframe})" if dt.confirmation_timeframe else ""
+                            repeat_txt = (
+                                f" (Requires repeat confirmation on separate day{timeframe_txt})"
+                                if dt.requires_repeat_confirmation
+                                else ""
+                            )
+                            alert = (
+                                f"CLINICAL DECISION SUPPORT ALERT: Meets guideline threshold for "
+                                f"{dt.condition_name} ({dt.comparison_operator} {dt.cutoff_value} {dt.unit})"
+                                f"{repeat_txt}. Clinical evaluation required; not an autonomous diagnosis."
+                            )
+                            diagnostic_alerts.append(alert)
+                elif th_result.status in (
+                    ThresholdApplicabilityStatus.INCONCLUSIVE_MISSING_CONTEXT,
+                    ThresholdApplicabilityStatus.CONFLICTING_THRESHOLDS,
+                ):
+                    diagnostic_alerts.append(
+                        f"THRESHOLD APPLICABILITY INCONCLUSIVE: {th_result.inconclusive_reason}"
+                    )
 
         return ClinicalFinding(
             metric_id=metric_id,
@@ -666,7 +687,8 @@ class DiagnosticEngine:
         age_years: Optional[float] = None,
         pregnancy_status: Optional[str] = None,
         gestational_age_weeks: Optional[float] = None,
-        gestational_trimester: Optional[int] = None
+        gestational_trimester: Optional[int] = None,
+        inflammation_status: Optional[str] = None,
     ) -> AnalysisReport:
         """End-to-end clinical ingestion and evaluation pipeline."""
         final_age = age if age is not None else age_years
@@ -686,7 +708,8 @@ class DiagnosticEngine:
             is_pregnant=final_pregnant,
             gestational_age_weeks=gestational_age_weeks,
             gestational_trimester=gestational_trimester,
-            institutional_context=institutional_context
+            institutional_context=institutional_context,
+            inflammation_status=inflammation_status,
         )
 
         raw_observations = ClinicalReportParser.parse_text(report_text)
@@ -730,6 +753,7 @@ class DiagnosticEngine:
         pregnancy_status: Optional[str] = None,
         gestational_age_weeks: Optional[float] = None,
         gestational_trimester: Optional[int] = None,
+        inflammation_status: Optional[str] = None,
     ) -> AnalysisReport:
         """
         Phase 3.3 -> Phase 2 clinical evaluation adapter.
@@ -755,6 +779,7 @@ class DiagnosticEngine:
             gestational_age_weeks=gestational_age_weeks,
             gestational_trimester=gestational_trimester,
             institutional_context=institutional_context,
+            inflammation_status=inflammation_status,
         )
 
         findings: List[ClinicalFinding] = []

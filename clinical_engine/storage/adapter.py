@@ -154,7 +154,13 @@ class CanonicalReferenceAdapter:
                     "requires_repeat_confirmation": 1 if dt.get("requires_repeat_confirmation", False) else 0,
                     "clinical_criteria": dt.get("clinical_criteria", ""),
                     "source_guideline": dt.get("source_guideline", ""),
-                    "verification_status": dt.get("verification_status", "VERIFIED")
+                    "verification_status": dt.get("verification_status", "VERIFIED"),
+                    "gender": dt.get("gender"),
+                    "age_min_years": dt.get("age_min_years"),
+                    "age_max_years": dt.get("age_max_years"),
+                    "pregnancy_status": dt.get("pregnancy_status"),
+                    "inflammation_status": dt.get("inflammation_status"),
+                    "confirmation_timeframe": dt.get("confirmation_timeframe"),
                 })
 
             # 5. Treatment Targets

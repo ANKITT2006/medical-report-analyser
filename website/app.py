@@ -54,6 +54,7 @@ _ALLOWED_CONTEXT_FIELDS = {
     "gestational_age_weeks",
     "gestational_trimester",
     "institutional_context",
+    "inflammation_status",
 }
 
 MIN_SUPPORTED_AGE_YEARS = 18.0
@@ -97,6 +98,32 @@ def parse_and_validate_age(raw_age: Any) -> Tuple[Optional[float], Optional[Tupl
             f"Patient age {val:g} is outside the supported adult range (18-120 years).",
         )
     return val, None
+
+
+def parse_and_validate_inflammation_status(raw_val: Any) -> Tuple[str, Optional[Tuple[int, str, str]]]:
+    """
+    Validates optional inflammation_status context against controlled values:
+    PRESENT, ABSENT, UNKNOWN.
+    Missing or empty values remain UNKNOWN (never assumed ABSENT).
+    """
+    if raw_val is None:
+        return "UNKNOWN", None
+    if isinstance(raw_val, bool):
+        return "UNKNOWN", (
+            400,
+            "INVALID_INFLAMMATION_STATUS",
+            "Invalid inflammation_status boolean. Allowed values: PRESENT, ABSENT, UNKNOWN.",
+        )
+    s = str(raw_val).strip().upper()
+    if not s:
+        return "UNKNOWN", None
+    if s not in ("PRESENT", "ABSENT", "UNKNOWN"):
+        return "UNKNOWN", (
+            400,
+            "INVALID_INFLAMMATION_STATUS",
+            f"Invalid inflammation_status '{raw_val}'. Allowed values: PRESENT, ABSENT, UNKNOWN.",
+        )
+    return s, None
 
 
 def _parse_age_value(raw_age: Optional[str]) -> Optional[float]:
@@ -338,6 +365,16 @@ def process_document_upload(
     gest_weeks = _parse_gestational_weeks(context_fields.get("gestational_age_weeks"))
     gest_tri = _parse_optional_int(context_fields.get("gestational_trimester"))
     inst_ctx = context_fields.get("institutional_context") or None
+    inf_status, inf_err = parse_and_validate_inflammation_status(context_fields.get("inflammation_status"))
+    if inf_err is not None:
+        err_http, err_code, err_msg = inf_err
+        return err_http, {
+            "status": "error",
+            "document_processing_status": DocumentProcessingStatus.EXTRACTION_FAILED.value,
+            "error": {"code": err_code, "message": err_msg},
+            "message": err_msg,
+            "clinical_report": None,
+        }
 
     eligible_count = norm_status_counts.get(IngestionStatus.VALID.value, 0)
     clinical_report_dict: Optional[Dict[str, Any]] = None
@@ -353,6 +390,7 @@ def process_document_upload(
             pregnancy_status=pregnancy_status,
             gestational_age_weeks=gest_weeks,
             gestational_trimester=gest_tri,
+            inflammation_status=inf_status,
         )
         clinical_report_dict = report.to_dict()
         clinical_findings = clinical_report_dict.get("findings", [])
@@ -466,6 +504,15 @@ class MedicalReportHandler(BaseHTTPRequestHandler):
                     )
                     return
 
+                inf_status, inf_err = parse_and_validate_inflammation_status(data.get("inflammation_status"))
+                if inf_err is not None:
+                    err_http, err_code, err_msg = inf_err
+                    self._send_json(
+                        err_http,
+                        {"status": "error", "error": {"code": err_code, "message": err_msg}, "message": err_msg},
+                    )
+                    return
+
                 # Core execution via database-backed diagnostic engine
                 analysis_report = engine.analyze_report(
                     report_text=query,
@@ -475,6 +522,7 @@ class MedicalReportHandler(BaseHTTPRequestHandler):
                     pregnancy_status=data.get("pregnancy_status") or None,
                     gestational_age_weeks=data.get("gestational_age_weeks"),
                     gestational_trimester=data.get("gestational_trimester"),
+                    inflammation_status=inf_status,
                 )
                 self._send_json(200, analysis_report.to_dict())
             except Exception as e:

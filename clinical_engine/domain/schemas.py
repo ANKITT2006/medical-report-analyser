@@ -34,6 +34,17 @@ try:
         LABORATORY_SPECIFIC_PANIC_ALERT = "LABORATORY_SPECIFIC_PANIC_ALERT"
         CONSENSUS_PANIC_SURVEY_MEDIAN = "CONSENSUS_PANIC_SURVEY_MEDIAN"
 
+    class InflammationStatus(str, Enum):
+        PRESENT = "PRESENT"
+        ABSENT = "ABSENT"
+        UNKNOWN = "UNKNOWN"
+
+    class ThresholdApplicabilityStatus(str, Enum):
+        APPLICABLE = "APPLICABLE"
+        NOT_APPLICABLE = "NOT_APPLICABLE"
+        INCONCLUSIVE_MISSING_CONTEXT = "INCONCLUSIVE_MISSING_CONTEXT"
+        CONFLICTING_THRESHOLDS = "CONFLICTING_THRESHOLDS"
+
     class GestationalApplicabilityType(str, Enum):
         UNAFFECTED = "UNAFFECTED"
         PHYSIOLOGICAL_SHIFT = "PHYSIOLOGICAL_SHIFT"
@@ -332,6 +343,40 @@ try:
         clinical_criteria: str
         source_guideline: str
         verification_status: str
+        gender: Optional[str] = None
+        age_min_years: Optional[float] = None
+        age_max_years: Optional[float] = None
+        pregnancy_status: Optional[str] = None
+        inflammation_status: Optional[str] = None
+        confirmation_timeframe: Optional[str] = None
+
+        def __init__(self, **data):
+            if data.get("gender") is not None:
+                g = str(data["gender"]).strip().lower()
+                if g not in ("all", "male", "female"):
+                    raise ValueError(f"Invalid DiagnosticThreshold gender '{data['gender']}'. Expected 'all', 'male', or 'female'.")
+                data["gender"] = g
+            if data.get("pregnancy_status") is not None:
+                ps = str(data["pregnancy_status"]).strip().upper()
+                if ps not in ("NOT_PREGNANT", "PREGNANT", "ALL"):
+                    raise ValueError(f"Invalid DiagnosticThreshold pregnancy_status '{data['pregnancy_status']}'.")
+                data["pregnancy_status"] = ps
+            if data.get("gender") == "male" and data.get("pregnancy_status") == "PREGNANT":
+                raise ValueError("Contradictory applicability: biological male cannot have pregnancy_status='PREGNANT'.")
+            if data.get("inflammation_status") is not None:
+                inf = str(data["inflammation_status"]).strip().upper()
+                if inf not in ("PRESENT", "ABSENT", "ALL"):
+                    raise ValueError(f"Invalid DiagnosticThreshold inflammation_status '{data['inflammation_status']}'.")
+                data["inflammation_status"] = inf
+            amin = data.get("age_min_years")
+            amax = data.get("age_max_years")
+            if amin is not None and (amin < 0 or amin > 120):
+                raise ValueError(f"Invalid age_min_years: {amin}. Must be within [0, 120].")
+            if amax is not None and (amax < 0 or amax > 120):
+                raise ValueError(f"Invalid age_max_years: {amax}. Must be within [0, 120].")
+            if amin is not None and amax is not None and amin > amax:
+                raise ValueError(f"Invalid age range: age_min_years ({amin}) > age_max_years ({amax}).")
+            super().__init__(**data)
 
     class TreatmentTarget(BaseModel):
         target_id: Optional[int] = None
@@ -400,6 +445,7 @@ try:
         institutional_context: Optional[str] = None # e.g. 'MGH'
         fasting_confirmed: Optional[bool] = None   # True, False, or None
         pregnancy_status: Optional[str] = None     # Optional alias for is_pregnant
+        inflammation_status: Optional[str] = None  # Controlled: PRESENT, ABSENT, UNKNOWN
 
         def __init__(self, **data):
             if "pregnancy_status" in data and ("is_pregnant" not in data or data["is_pregnant"] is None):
@@ -412,6 +458,16 @@ try:
                         data["is_pregnant"] = False
                     elif ps_upper in ("UNKNOWN", "UNSTATED"):
                         data["is_pregnant"] = None
+            raw_inf = data.get("inflammation_status")
+            if raw_inf is None or not str(raw_inf).strip():
+                data["inflammation_status"] = InflammationStatus.UNKNOWN.value
+            else:
+                inf_upper = str(raw_inf).strip().upper()
+                if inf_upper not in ("PRESENT", "ABSENT", "UNKNOWN"):
+                    raise ValueError(
+                        f"Invalid inflammation_status '{raw_inf}'. Allowed values: PRESENT, ABSENT, UNKNOWN."
+                    )
+                data["inflammation_status"] = inf_upper
             super().__init__(**data)
 
     class IntervalSelectionResult(BaseModel):
@@ -513,6 +569,17 @@ except ImportError:
         CLINICAL_PRACTICE_ALERT_THRESHOLD = "CLINICAL_PRACTICE_ALERT_THRESHOLD"
         LABORATORY_SPECIFIC_PANIC_ALERT = "LABORATORY_SPECIFIC_PANIC_ALERT"
         CONSENSUS_PANIC_SURVEY_MEDIAN = "CONSENSUS_PANIC_SURVEY_MEDIAN"
+
+    class InflammationStatus(str, Enum):
+        PRESENT = "PRESENT"
+        ABSENT = "ABSENT"
+        UNKNOWN = "UNKNOWN"
+
+    class ThresholdApplicabilityStatus(str, Enum):
+        APPLICABLE = "APPLICABLE"
+        NOT_APPLICABLE = "NOT_APPLICABLE"
+        INCONCLUSIVE_MISSING_CONTEXT = "INCONCLUSIVE_MISSING_CONTEXT"
+        CONFLICTING_THRESHOLDS = "CONFLICTING_THRESHOLDS"
 
     class GestationalApplicabilityType(str, Enum):
         UNAFFECTED = "UNAFFECTED"
@@ -808,6 +875,34 @@ except ImportError:
         source_guideline: str
         verification_status: str
         diagnostic_id: Optional[int] = None
+        gender: Optional[str] = None
+        age_min_years: Optional[float] = None
+        age_max_years: Optional[float] = None
+        pregnancy_status: Optional[str] = None
+        inflammation_status: Optional[str] = None
+        confirmation_timeframe: Optional[str] = None
+
+        def __post_init__(self):
+            if self.gender is not None:
+                self.gender = str(self.gender).strip().lower()
+                if self.gender not in ("all", "male", "female"):
+                    raise ValueError(f"Invalid gender '{self.gender}'.")
+            if self.pregnancy_status is not None:
+                self.pregnancy_status = str(self.pregnancy_status).strip().upper()
+                if self.pregnancy_status not in ("NOT_PREGNANT", "PREGNANT", "ALL"):
+                    raise ValueError(f"Invalid pregnancy_status '{self.pregnancy_status}'.")
+            if self.gender == "male" and self.pregnancy_status == "PREGNANT":
+                raise ValueError("Contradictory applicability: biological male cannot have pregnancy_status='PREGNANT'.")
+            if self.inflammation_status is not None:
+                self.inflammation_status = str(self.inflammation_status).strip().upper()
+                if self.inflammation_status not in ("PRESENT", "ABSENT", "ALL"):
+                    raise ValueError(f"Invalid inflammation_status '{self.inflammation_status}'.")
+            if self.age_min_years is not None and (self.age_min_years < 0 or self.age_min_years > 120):
+                raise ValueError(f"Invalid age_min_years: {self.age_min_years}.")
+            if self.age_max_years is not None and (self.age_max_years < 0 or self.age_max_years > 120):
+                raise ValueError(f"Invalid age_max_years: {self.age_max_years}.")
+            if self.age_min_years is not None and self.age_max_years is not None and self.age_min_years > self.age_max_years:
+                raise ValueError("Invalid age range: age_min_years > age_max_years.")
 
     @dataclass
     class TreatmentTarget:
@@ -881,6 +976,7 @@ except ImportError:
         institutional_context: Optional[str] = None
         fasting_confirmed: Optional[bool] = None
         pregnancy_status: Optional[str] = None
+        inflammation_status: Optional[str] = None
 
         def __post_init__(self):
             if self.pregnancy_status is not None and self.is_pregnant is None:
@@ -891,6 +987,13 @@ except ImportError:
                     self.is_pregnant = False
                 elif ps_upper in ("UNKNOWN", "UNSTATED"):
                     self.is_pregnant = None
+            if self.inflammation_status is None or not str(self.inflammation_status).strip():
+                self.inflammation_status = InflammationStatus.UNKNOWN.value
+            else:
+                inf_upper = str(self.inflammation_status).strip().upper()
+                if inf_upper not in ("PRESENT", "ABSENT", "UNKNOWN"):
+                    raise ValueError(f"Invalid inflammation_status '{self.inflammation_status}'.")
+                self.inflammation_status = inf_upper
 
     @dataclass
     class IntervalSelectionResult:

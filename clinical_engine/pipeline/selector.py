@@ -3,16 +3,29 @@ Deterministic Reference Interval & Critical Limit Selector.
 Strictly metadata-driven. Never uses arbitrary indexing or heuristic guessing.
 """
 
-from typing import List, Optional, Tuple
+from dataclasses import dataclass, field
+from typing import Dict, List, Optional, Tuple
 from clinical_engine.domain.schemas import (
     ReferenceInterval,
     CriticalLimit,
     CriticalLimitType,
+    DiagnosticThreshold,
     PatientContext,
     IntervalSelectionResult,
     GestationalApplicabilityType,
-    ClinicalContext
+    ClinicalContext,
+    ThresholdApplicabilityStatus,
 )
+
+
+@dataclass
+class ThresholdSelectionResult:
+    """Deterministic result for diagnostic threshold applicability evaluation."""
+    status: ThresholdApplicabilityStatus
+    applicable_thresholds: List[DiagnosticThreshold] = field(default_factory=list)
+    missing_context_fields: List[str] = field(default_factory=list)
+    inconclusive_reason: Optional[str] = None
+    audit_trail: List[str] = field(default_factory=list)
 
 class DeterministicClinicalSelector:
     """
@@ -309,5 +322,145 @@ class DeterministicClinicalSelector:
             inconclusive_code=None,
             inconclusive_reason=None,
             selection_audit_trail=audit_trail
+        )
+
+    @classmethod
+    def check_threshold_applicability(
+        cls,
+        threshold: DiagnosticThreshold,
+        patient: PatientContext,
+    ) -> Tuple[ThresholdApplicabilityStatus, List[str]]:
+        """
+        Evaluates whether a single DiagnosticThreshold applies to PatientContext.
+        Returns (status, missing_context_fields).
+        Legacy thresholds with all applicability fields set to None remain APPLICABLE.
+        """
+        missing: List[str] = []
+
+        # 1. Biological sex
+        if threshold.gender is not None and threshold.gender.lower() != "all":
+            if not patient.biological_sex or patient.biological_sex.lower() not in ("male", "female"):
+                missing.append("biological_sex")
+            elif patient.biological_sex.lower() != threshold.gender.lower():
+                return ThresholdApplicabilityStatus.NOT_APPLICABLE, []
+
+        # 2. Age range
+        if threshold.age_min_years is not None or threshold.age_max_years is not None:
+            if patient.age_years is None:
+                missing.append("age_years")
+            else:
+                if threshold.age_min_years is not None and patient.age_years < threshold.age_min_years:
+                    return ThresholdApplicabilityStatus.NOT_APPLICABLE, []
+                if threshold.age_max_years is not None and patient.age_years > threshold.age_max_years:
+                    return ThresholdApplicabilityStatus.NOT_APPLICABLE, []
+
+        # 3. Pregnancy status
+        if threshold.pregnancy_status is not None and threshold.pregnancy_status.upper() != "ALL":
+            if patient.is_pregnant is None:
+                missing.append("pregnancy_status")
+            else:
+                req_preg = threshold.pregnancy_status.upper() == "PREGNANT"
+                if patient.is_pregnant != req_preg:
+                    return ThresholdApplicabilityStatus.NOT_APPLICABLE, []
+
+        # 4. Inflammation status (missing/UNKNOWN must never be treated as ABSENT)
+        if threshold.inflammation_status is not None and threshold.inflammation_status.upper() != "ALL":
+            p_inf = (patient.inflammation_status or "UNKNOWN").strip().upper()
+            if p_inf == "UNKNOWN":
+                missing.append("inflammation_status")
+            elif p_inf != threshold.inflammation_status.upper():
+                return ThresholdApplicabilityStatus.NOT_APPLICABLE, []
+
+        if missing:
+            return ThresholdApplicabilityStatus.INCONCLUSIVE_MISSING_CONTEXT, missing
+        return ThresholdApplicabilityStatus.APPLICABLE, []
+
+    @classmethod
+    def select_applicable_thresholds(
+        cls,
+        thresholds: List[DiagnosticThreshold],
+        patient: PatientContext,
+    ) -> ThresholdSelectionResult:
+        """
+        Evaluates a list of DiagnosticThresholds against PatientContext.
+        Distinguishes APPLICABLE, NOT_APPLICABLE, INCONCLUSIVE_MISSING_CONTEXT, and CONFLICTING_THRESHOLDS.
+        """
+        if not thresholds:
+            return ThresholdSelectionResult(
+                status=ThresholdApplicabilityStatus.NOT_APPLICABLE,
+                audit_trail=["No diagnostic thresholds configured."],
+            )
+
+        grouped: Dict[Tuple[str, str, str], List[DiagnosticThreshold]] = {}
+        for dt in thresholds:
+            key = (dt.metric_id, dt.condition_name, dt.comparison_operator)
+            grouped.setdefault(key, []).append(dt)
+
+        selected: List[DiagnosticThreshold] = []
+        all_missing: List[str] = []
+        audit_trail: List[str] = []
+        has_not_applicable = False
+
+        for key, group in grouped.items():
+            group_applicable: List[DiagnosticThreshold] = []
+            group_missing: List[str] = []
+            for dt in group:
+                st, missing = cls.check_threshold_applicability(dt, patient)
+                if st == ThresholdApplicabilityStatus.APPLICABLE:
+                    group_applicable.append(dt)
+                elif st == ThresholdApplicabilityStatus.INCONCLUSIVE_MISSING_CONTEXT:
+                    for m in missing:
+                        if m not in group_missing:
+                            group_missing.append(m)
+                else:
+                    has_not_applicable = True
+
+            if len(group_applicable) > 1:
+                return ThresholdSelectionResult(
+                    status=ThresholdApplicabilityStatus.CONFLICTING_THRESHOLDS,
+                    applicable_thresholds=[],
+                    inconclusive_reason=(
+                        f"Conflicting diagnostic thresholds ({len(group_applicable)}) matched for "
+                        f"{key[0]} / {key[1]} ({key[2]}). Arbitrary selection rejected."
+                    ),
+                    audit_trail=audit_trail + [f"Conflict in group {key}"],
+                )
+            if len(group_applicable) == 1:
+                selected.append(group_applicable[0])
+                audit_trail.append(f"Selected threshold for {key[1]}.")
+            elif group_missing:
+                for m in group_missing:
+                    if m not in all_missing:
+                        all_missing.append(m)
+                audit_trail.append(f"Missing context {group_missing} for {key[1]}.")
+
+        if selected and not all_missing:
+            return ThresholdSelectionResult(
+                status=ThresholdApplicabilityStatus.APPLICABLE,
+                applicable_thresholds=selected,
+                audit_trail=audit_trail,
+            )
+        if all_missing and not selected:
+            return ThresholdSelectionResult(
+                status=ThresholdApplicabilityStatus.INCONCLUSIVE_MISSING_CONTEXT,
+                missing_context_fields=all_missing,
+                inconclusive_reason=(
+                    f"Required patient context missing for threshold evaluation: {', '.join(all_missing)}."
+                ),
+                audit_trail=audit_trail,
+            )
+        if selected and all_missing:
+            return ThresholdSelectionResult(
+                status=ThresholdApplicabilityStatus.INCONCLUSIVE_MISSING_CONTEXT,
+                applicable_thresholds=selected,
+                missing_context_fields=all_missing,
+                inconclusive_reason=(
+                    f"Partial threshold applicability; missing context: {', '.join(all_missing)}."
+                ),
+                audit_trail=audit_trail,
+            )
+        return ThresholdSelectionResult(
+            status=ThresholdApplicabilityStatus.NOT_APPLICABLE,
+            audit_trail=audit_trail + (["No thresholds matched patient context."] if has_not_applicable else []),
         )
 

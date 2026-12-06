@@ -280,7 +280,13 @@
         "verification_status": {
           "type": "string",
           "enum": ["VERIFIED", "PENDING_VERIFICATION"]
-        }
+        },
+        "gender": { "type": ["string", "null"], "enum": ["all", "male", "female", null] },
+        "age_min_years": { "type": ["number", "null"] },
+        "age_max_years": { "type": ["number", "null"] },
+        "pregnancy_status": { "type": ["string", "null"], "enum": ["NOT_PREGNANT", "PREGNANT", "ALL", null] },
+        "inflammation_status": { "type": ["string", "null"], "enum": ["PRESENT", "ABSENT", "ALL", null] },
+        "confirmation_timeframe": { "type": ["string", "null"] }
       }
     },
     "CriticalLimitDefinition": {
@@ -333,7 +339,13 @@
         "verification_status": {
           "type": "string",
           "enum": ["VERIFIED", "PENDING_VERIFICATION"]
-        }
+        },
+        "gender": { "type": ["string", "null"], "enum": ["all", "male", "female", null] },
+        "age_min_years": { "type": ["number", "null"] },
+        "age_max_years": { "type": ["number", "null"] },
+        "pregnancy_status": { "type": ["string", "null"], "enum": ["NOT_PREGNANT", "PREGNANT", "ALL", null] },
+        "inflammation_status": { "type": ["string", "null"], "enum": ["PRESENT", "ABSENT", "ALL", null] },
+        "confirmation_timeframe": { "type": ["string", "null"] }
       }
     },
     "RiskTierDefinition": {

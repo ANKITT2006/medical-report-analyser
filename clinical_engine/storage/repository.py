@@ -168,9 +168,16 @@ class SQLClinicalRepository(ClinicalRepository):
                     clinical_criteria TEXT NOT NULL,
                     source_guideline TEXT NOT NULL,
                     verification_status TEXT NOT NULL,
+                    gender TEXT,
+                    age_min_years REAL,
+                    age_max_years REAL,
+                    pregnancy_status TEXT,
+                    inflammation_status TEXT,
+                    confirmation_timeframe TEXT,
                     FOREIGN KEY (metric_id) REFERENCES lab_metrics(metric_id) ON DELETE CASCADE
                 )
             """)
+            self._migrate_diagnostic_thresholds_schema(cursor)
 
             # 6. metric_treatment_targets
             cursor.execute("""
@@ -274,6 +281,23 @@ class SQLClinicalRepository(ClinicalRepository):
             conn.commit()
         finally:
             conn.close()
+
+    @staticmethod
+    def _migrate_diagnostic_thresholds_schema(cursor: sqlite3.Cursor) -> None:
+        """Idempotently adds nullable applicability columns to metric_diagnostic_thresholds."""
+        cursor.execute("PRAGMA table_info(metric_diagnostic_thresholds)")
+        existing_cols = {row[1] for row in cursor.fetchall()}
+        required_cols = [
+            ("gender", "TEXT"),
+            ("age_min_years", "REAL"),
+            ("age_max_years", "REAL"),
+            ("pregnancy_status", "TEXT"),
+            ("inflammation_status", "TEXT"),
+            ("confirmation_timeframe", "TEXT"),
+        ]
+        for col_name, col_type in required_cols:
+            if col_name not in existing_cols:
+                cursor.execute(f"ALTER TABLE metric_diagnostic_thresholds ADD COLUMN {col_name} {col_type}")
 
     def get_metric_reference(self, test_name_or_code: str, gender: str = "all") -> Optional[LabMetric]:
         """
@@ -610,7 +634,13 @@ class SQLClinicalRepository(ClinicalRepository):
                     requires_repeat_confirmation=bool(r["requires_repeat_confirmation"]),
                     clinical_criteria=r["clinical_criteria"],
                     source_guideline=r["source_guideline"],
-                    verification_status=r["verification_status"]
+                    verification_status=r["verification_status"],
+                    gender=r["gender"],
+                    age_min_years=r["age_min_years"],
+                    age_max_years=r["age_max_years"],
+                    pregnancy_status=r["pregnancy_status"],
+                    inflammation_status=r["inflammation_status"],
+                    confirmation_timeframe=r["confirmation_timeframe"],
                 )
                 for r in cursor.fetchall()
             ]
@@ -920,12 +950,16 @@ class SQLClinicalRepository(ClinicalRepository):
                     cursor.execute("""
                         INSERT INTO metric_diagnostic_thresholds
                         (metric_id, condition_name, cutoff_value, comparison_operator, unit,
-                         requires_repeat_confirmation, clinical_criteria, source_guideline, verification_status)
-                        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                         requires_repeat_confirmation, clinical_criteria, source_guideline, verification_status,
+                         gender, age_min_years, age_max_years, pregnancy_status,
+                         inflammation_status, confirmation_timeframe)
+                        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                     """, (
                         dt["metric_id"], dt["condition_name"], dt["cutoff_value"], dt["comparison_operator"],
                         dt["unit"], dt["requires_repeat_confirmation"], dt["clinical_criteria"],
-                        dt["source_guideline"], dt["verification_status"]
+                        dt["source_guideline"], dt["verification_status"],
+                        dt.get("gender"), dt.get("age_min_years"), dt.get("age_max_years"),
+                        dt.get("pregnancy_status"), dt.get("inflammation_status"), dt.get("confirmation_timeframe"),
                     ))
                     counts["diagnostic_thresholds"] += 1
 
