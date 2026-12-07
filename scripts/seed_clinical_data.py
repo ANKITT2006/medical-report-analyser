@@ -24,6 +24,7 @@ def seed_database(db_path: str = "data/clinical_knowledge.db") -> dict:
         project_root / "datasets/reference_data/kft_reference.json",
         project_root / "datasets/reference_data/lft_reference.json",
         project_root / "datasets/reference_data/thyroid_reference.json",
+        project_root / "datasets/reference_data/iron_inflammation_reference.json",
     ]
 
     print(f"[*] Ingesting Phase 2 canonical reference panels into database: {db_path}")

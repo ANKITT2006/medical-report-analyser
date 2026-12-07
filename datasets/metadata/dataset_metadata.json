@@ -93,6 +93,17 @@
           "free_t4"
         ],
         "reference_file": "datasets/reference_data/thyroid_reference.json"
+      },
+      {
+        "panel_id": "IRON_INFLAMMATION_PROFILE",
+        "panel_name": "Iron Status & Inflammation Markers",
+        "total_biomarkers": 3,
+        "biomarker_ids": [
+          "ferritin",
+          "crp",
+          "agp"
+        ],
+        "reference_file": "datasets/reference_data/iron_inflammation_reference.json"
       }
     ],
     "authoritative_standards_consulted": [
@@ -107,10 +118,11 @@
       "American College of Rheumatology (ACR) 2020 Gout Guidelines",
       "International Council for Standardization in Haematology (ICSH 2014)",
       "College of American Pathologists (CAP) Critical Values Surveys / Kost (1990) National Survey Medians",
-      "Massachusetts General Hospital (MGH) Laboratory Handbook Critical Panic Alert Policies"
+      "Massachusetts General Hospital (MGH) Laboratory Handbook Critical Panic Alert Policies",
+      "World Health Organization (WHO) Guideline on Use of Ferritin Concentrations to Assess Iron Status in Individuals and Populations (2020, ISBN 978-92-4-000012-4)"
     ],
-    "total_biomarkers_cataloged": 27,
-    "verified_loinc_codes_count": 27,
+    "total_biomarkers_cataloged": 30,
+    "verified_loinc_codes_count": 30,
     "pending_verification_count": 0,
     "unresolved_citations": [
       {
@@ -140,6 +152,13 @@
         "redistribution_permitted": false,
         "written_permission_required": true,
         "notes": "Copyrighted under U.S. Copyright Act; provided for educational/certification reference. Redistribution in software datasets requires written permission from ABIM."
+      },
+      {
+        "source": "World Health Organization (WHO) Ferritin Guideline (2020, ISBN 978-92-4-000012-4)",
+        "license_status": "CC_BY_NC_SA_3_0_IGO",
+        "redistribution_permitted": true,
+        "written_permission_required": false,
+        "notes": "Licensed under CC BY-NC-SA 3.0 IGO. Non-commercial redistribution and adapted datasets permitted with WHO attribution and ShareAlike (CC BY-NC-SA 3.0 IGO); commercial use requires written WHO permission."
       }
     ]
   }

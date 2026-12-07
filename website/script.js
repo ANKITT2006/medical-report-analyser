@@ -606,7 +606,7 @@ function renderBiomarkersTable(markers, filter) {
         const tr = document.createElement('tr');
         tr.innerHTML = `
             <td class="marker-name-cell">
-                <strong>${escapeHtml(m.name)}</strong>${m.clinicalCategory ? ` <span class="badge badge-neutral">KDIGO Category: ${escapeHtml(m.clinicalCategory)}</span>` : ''}
+                <strong>${escapeHtml(m.name)}</strong>${m.clinicalCategory ? ` <span class="badge badge-neutral">${escapeHtml(/^G[1-5]/.test(m.clinicalCategory) ? `KDIGO Category: ${m.clinicalCategory}` : m.clinicalCategory)}</span>` : ''}
                 <span class="marker-desc-sub">${escapeHtml(m.description)}</span>
             </td>
             <td class="marker-value-cell">

@@ -148,6 +148,22 @@ class DiagnosticEngine:
                     )
                 return self._evaluate_egfr_kdigo_category(raw_label, detected_val, raw_unit)
 
+            # Phase 4.2.4.3: Route decision-threshold-only biomarkers (ferritin, crp, agp)
+            # that intentionally have zero universal laboratory reference intervals.
+            if (
+                selection.inconclusive_code == "NO_INTERVALS_CONFIGURED"
+                and hasattr(self.repository, "resolve_metric_id")
+            ):
+                resolved_id = self.repository.resolve_metric_id(raw_label)
+                if resolved_id in ("crp", "agp"):
+                    return self._evaluate_inflammation_marker(
+                        resolved_id, raw_label, detected_val, raw_unit, patient
+                    )
+                if resolved_id == "ferritin":
+                    return self._evaluate_ferritin_who_2020(
+                        raw_label, detected_val, raw_unit, patient
+                    )
+
             return ClinicalFinding(
                 metric_id=raw_label.lower().replace(" ", "_"),
                 biomarker_name=raw_label,
@@ -677,6 +693,463 @@ class DiagnosticEngine:
             clinical_category=g_code,
         )
 
+    def _validate_adult_non_pregnant_context(
+        self,
+        metric_id: str,
+        raw_label: str,
+        detected_val: Optional[float],
+        raw_unit: Optional[str],
+        patient: PatientContext,
+        category: str = "IRON_INFLAMMATION_PROFILE",
+    ) -> Optional[ClinicalFinding]:
+        """Enforces adult age (18-120) and pregnancy safety gates for WHO 2020 iron/inflammation markers."""
+        if patient.is_pregnant is True:
+            return ClinicalFinding(
+                metric_id=metric_id,
+                biomarker_name=raw_label,
+                category=category,
+                detected_value=detected_val,
+                unit=raw_unit or "N/A",
+                reference_range_text="Inconclusive Context",
+                status=MetricStatus.INCONCLUSIVE,
+                severity=SeverityLevel.INCONCLUSIVE,
+                gauge_percent=50,
+                is_abnormal=False,
+                is_critical=False,
+                clinical_note=(
+                    "Patient is pregnant. Standardized universal ferritin/inflammation cutoffs "
+                    "across pregnancy trimesters are unavailable due to gestational hemodilution "
+                    "and physiological shifts."
+                ),
+            )
+        if patient.is_pregnant is None and (
+            patient.biological_sex is None or patient.biological_sex.lower() == "female"
+        ):
+            return ClinicalFinding(
+                metric_id=metric_id,
+                biomarker_name=raw_label,
+                category=category,
+                detected_value=detected_val,
+                unit=raw_unit or "N/A",
+                reference_range_text="Inconclusive Context",
+                status=MetricStatus.INCONCLUSIVE,
+                severity=SeverityLevel.INCONCLUSIVE,
+                gauge_percent=50,
+                is_abnormal=False,
+                is_critical=False,
+                clinical_note=(
+                    "Pregnancy status is unstated; non-pregnant status must not be presumed "
+                    "from age or unrelated fields."
+                ),
+            )
+        if patient.age_years is None:
+            return ClinicalFinding(
+                metric_id=metric_id,
+                biomarker_name=raw_label,
+                category=category,
+                detected_value=detected_val,
+                unit=raw_unit or "N/A",
+                reference_range_text="Inconclusive Context",
+                status=MetricStatus.INCONCLUSIVE,
+                severity=SeverityLevel.INCONCLUSIVE,
+                gauge_percent=50,
+                is_abnormal=False,
+                is_critical=False,
+                clinical_note="Patient age is unstated; adult WHO 2020 applicability (18-120 years) cannot be verified.",
+            )
+        if patient.age_years < 18.0 or patient.age_years > 120.0:
+            return ClinicalFinding(
+                metric_id=metric_id,
+                biomarker_name=raw_label,
+                category=category,
+                detected_value=detected_val,
+                unit=raw_unit or "N/A",
+                reference_range_text="Inconclusive Context",
+                status=MetricStatus.INCONCLUSIVE,
+                severity=SeverityLevel.INCONCLUSIVE,
+                gauge_percent=50,
+                is_abnormal=False,
+                is_critical=False,
+                clinical_note=f"Patient age ({patient.age_years} yrs) falls outside supported adult range (18-120 years).",
+            )
+        return None
+
+    def _harmonize_marker_value(
+        self,
+        metric_id: str,
+        standard_unit: str,
+        raw_label: str,
+        detected_val: Optional[float],
+        raw_unit: Optional[str],
+        category: str = "IRON_INFLAMMATION_PROFILE",
+    ) -> tuple:
+        """Validates numeric value, unit presence, lexical normalization, and unit conversion."""
+        if detected_val is None or math.isnan(detected_val) or detected_val < 0:
+            return None, None, ClinicalFinding(
+                metric_id=metric_id,
+                biomarker_name=raw_label,
+                category=category,
+                detected_value=detected_val,
+                unit=raw_unit or standard_unit,
+                reference_range_text="Inconclusive Value",
+                status=MetricStatus.INCONCLUSIVE,
+                severity=SeverityLevel.INCONCLUSIVE,
+                gauge_percent=50,
+                is_abnormal=False,
+                is_critical=False,
+                clinical_note=f"Invalid or non-numeric value for '{raw_label}'.",
+            )
+        if not raw_unit or not str(raw_unit).strip():
+            return None, None, ClinicalFinding(
+                metric_id=metric_id,
+                biomarker_name=raw_label,
+                category=category,
+                detected_value=detected_val,
+                unit="N/A",
+                reference_range_text="Missing Unit",
+                status=MetricStatus.INCONCLUSIVE,
+                severity=SeverityLevel.INCONCLUSIVE,
+                gauge_percent=50,
+                is_abnormal=False,
+                is_critical=False,
+                clinical_note=f"Missing unit for '{raw_label}'. Standard canonical unit is '{standard_unit}'.",
+            )
+        from clinical_engine.pipeline.normalizer import UnitLexicalNormalizer
+        norm_unit, _ = UnitLexicalNormalizer.normalize_unit(raw_unit)
+        effective_unit = norm_unit if norm_unit is not None else raw_unit.strip()
+        if effective_unit == standard_unit:
+            return detected_val, None, None
+        unit_conv = (
+            self.repository.get_unit_conversion(metric_id, effective_unit)
+            if hasattr(self.repository, "get_unit_conversion")
+            else None
+        )
+        if not unit_conv:
+            return None, None, ClinicalFinding(
+                metric_id=metric_id,
+                biomarker_name=raw_label,
+                category=category,
+                detected_value=detected_val,
+                unit=raw_unit,
+                reference_range_text="Unsupported Unit",
+                status=MetricStatus.INCONCLUSIVE,
+                severity=SeverityLevel.INCONCLUSIVE,
+                gauge_percent=50,
+                is_abnormal=False,
+                is_critical=False,
+                clinical_note=(
+                    f"Unsupported unit '{raw_unit}'. Standard canonical unit is "
+                    f"'{standard_unit}'. Numerical comparison rejected."
+                ),
+            )
+        res = convert_laboratory_value(
+            detected_value=detected_val,
+            incoming_unit=effective_unit,
+            standard_unit=standard_unit,
+            conversion_type=unit_conv.conversion_type,
+            handler_name=unit_conv.handler_function_name,
+            factor=unit_conv.conversion_factor,
+            formula_str=unit_conv.canonical_conversion_formula,
+        )
+        return res["converted_value"], res.get("audit"), None
+
+    def _evaluate_inflammation_marker(
+        self,
+        metric_id: str,
+        raw_label: str,
+        detected_val: Optional[float],
+        raw_unit: Optional[str],
+        patient: PatientContext,
+    ) -> ClinicalFinding:
+        """Evaluates CRP (mg/L) or AGP (g/L) against WHO 2020 inflammation thresholds."""
+        ctx_halt = self._validate_adult_non_pregnant_context(metric_id, raw_label, detected_val, raw_unit, patient)
+        if ctx_halt is not None:
+            return ctx_halt
+
+        standard_unit = "mg/L" if metric_id == "crp" else "g/L"
+        cutoff = 5.0 if metric_id == "crp" else 1.0
+        eval_value, conv_info, err_finding = self._harmonize_marker_value(
+            metric_id, standard_unit, raw_label, detected_val, raw_unit
+        )
+        if err_finding is not None:
+            return err_finding
+
+        is_elevated = eval_value > cutoff
+        status = MetricStatus.ELEVATED if is_elevated else MetricStatus.NORMAL
+        severity = SeverityLevel.MILD_HIGH if is_elevated else SeverityLevel.OPTIMAL
+        cat_label = (
+            f"Inflammation Present ({metric_id.upper()} > {cutoff} {standard_unit})"
+            if is_elevated
+            else f"No {metric_id.upper()} Elevation (<= {cutoff} {standard_unit})"
+        )
+        note = (
+            f"WHO 2020 inflammation marker threshold: {eval_value} {standard_unit} "
+            f"{'exceeds' if is_elevated else 'is within'} {cutoff} {standard_unit}. "
+            f"Used to contextualize serum ferritin; not a standalone medical diagnosis."
+        )
+
+        alerts: List[str] = []
+        if is_elevated and hasattr(self.repository, "get_diagnostic_thresholds"):
+            for dt in self.repository.get_diagnostic_thresholds(metric_id):
+                alerts.append(
+                    f"CLINICAL DECISION SUPPORT ALERT: Meets guideline threshold for "
+                    f"{dt.condition_name} ({dt.comparison_operator} {dt.cutoff_value} {dt.unit}). "
+                    f"Clinical evaluation required; not an autonomous diagnosis."
+                )
+
+        gauge_pos = self.calculate_gauge_percent(eval_value, 0.0, cutoff, crit_low=0.0, crit_high=cutoff * 4.0)
+        return ClinicalFinding(
+            metric_id=metric_id,
+            biomarker_name=raw_label,
+            category="IRON_INFLAMMATION_PROFILE",
+            detected_value=eval_value,
+            unit=standard_unit,
+            reference_range_text=f"WHO 2020 Decision Threshold: <= {cutoff} {standard_unit}",
+            status=status,
+            severity=severity,
+            gauge_percent=gauge_pos,
+            is_abnormal=is_elevated,
+            is_critical=False,
+            clinical_note=note,
+            associated_protocol_ids=[],
+            diagnostic_alerts=alerts,
+            conversion_applied=conv_info,
+            clinical_category=cat_label,
+        )
+
+    def _evaluate_ferritin_who_2020(
+        self,
+        raw_label: str,
+        detected_val: Optional[float],
+        raw_unit: Optional[str],
+        patient: PatientContext,
+        inflammation_source_note: Optional[str] = None,
+        contradiction_reason: Optional[str] = None,
+    ) -> ClinicalFinding:
+        """Evaluates Serum Ferritin (ug/L) using WHO 2020 decision thresholds and inflammation context."""
+        ctx_halt = self._validate_adult_non_pregnant_context("ferritin", raw_label, detected_val, raw_unit, patient)
+        if ctx_halt is not None:
+            return ctx_halt
+
+        eval_value, conv_info, err_finding = self._harmonize_marker_value(
+            "ferritin", "ug/L", raw_label, detected_val, raw_unit
+        )
+        if err_finding is not None:
+            return err_finding
+
+        disclaimer = (
+            "WHO 2020 clinical decision threshold — not a universal laboratory reference interval "
+            "and not an autonomous medical diagnosis."
+        )
+
+        if contradiction_reason:
+            return ClinicalFinding(
+                metric_id="ferritin",
+                biomarker_name=raw_label,
+                category="IRON_INFLAMMATION_PROFILE",
+                detected_value=eval_value,
+                unit="ug/L",
+                reference_range_text="Contradictory Inflammation Context",
+                status=MetricStatus.INCONCLUSIVE,
+                severity=SeverityLevel.INCONCLUSIVE,
+                gauge_percent=50,
+                is_abnormal=False,
+                is_critical=False,
+                clinical_note=f"Contradictory inflammation context: {contradiction_reason} {disclaimer}",
+                conversion_applied=conv_info,
+                clinical_category="Inconclusive — Contradictory Context",
+            )
+
+        inf_state = (patient.inflammation_status or "UNKNOWN").strip().upper()
+        if inf_state == "UNKNOWN":
+            return ClinicalFinding(
+                metric_id="ferritin",
+                biomarker_name=raw_label,
+                category="IRON_INFLAMMATION_PROFILE",
+                detected_value=eval_value,
+                unit="ug/L",
+                reference_range_text="WHO 2020 Decision Thresholds (Inflammation Context Required)",
+                status=MetricStatus.INCONCLUSIVE,
+                severity=SeverityLevel.INCONCLUSIVE,
+                gauge_percent=50,
+                is_abnormal=False,
+                is_critical=False,
+                clinical_note=(
+                    "Inflammation context is UNKNOWN (both CRP <= 5 mg/L and AGP <= 1 g/L are required "
+                    "to exclude acute and subacute/chronic inflammation; missing markers are never assumed absent). "
+                    f"Ferritin is an acute-phase reactant and cannot be reliably classified without inflammation status. {disclaimer}"
+                ),
+                conversion_applied=conv_info,
+                clinical_category="Inconclusive — Inflammation Context Unknown",
+            )
+
+        thresholds = (
+            self.repository.get_diagnostic_thresholds("ferritin")
+            if hasattr(self.repository, "get_diagnostic_thresholds")
+            else []
+        )
+        th_res = DeterministicClinicalSelector.select_applicable_thresholds(thresholds, patient)
+        if th_res.status in (
+            ThresholdApplicabilityStatus.INCONCLUSIVE_MISSING_CONTEXT,
+            ThresholdApplicabilityStatus.CONFLICTING_THRESHOLDS,
+            ThresholdApplicabilityStatus.NOT_APPLICABLE,
+        ):
+            return ClinicalFinding(
+                metric_id="ferritin",
+                biomarker_name=raw_label,
+                category="IRON_INFLAMMATION_PROFILE",
+                detected_value=eval_value,
+                unit="ug/L",
+                reference_range_text="WHO 2020 Decision Thresholds (Context Incomplete)",
+                status=MetricStatus.INCONCLUSIVE,
+                severity=SeverityLevel.INCONCLUSIVE,
+                gauge_percent=50,
+                is_abnormal=False,
+                is_critical=False,
+                clinical_note=f"{th_res.inconclusive_reason or 'No applicable WHO 2020 thresholds.'} {disclaimer}",
+                conversion_applied=conv_info,
+                clinical_category="Inconclusive — Missing Required Context",
+            )
+
+        matched_alerts: List[str] = []
+        low_hit = False
+        high_hit = False
+        for dt in th_res.applicable_thresholds:
+            hit = (
+                (dt.comparison_operator == "<" and eval_value < dt.cutoff_value)
+                or (dt.comparison_operator == "<=" and eval_value <= dt.cutoff_value)
+                or (dt.comparison_operator == ">" and eval_value > dt.cutoff_value)
+                or (dt.comparison_operator == ">=" and eval_value >= dt.cutoff_value)
+            )
+            if hit:
+                if dt.comparison_operator in ("<", "<="):
+                    low_hit = True
+                else:
+                    high_hit = True
+                matched_alerts.append(
+                    f"CLINICAL DECISION SUPPORT ALERT: Meets WHO 2020 threshold for "
+                    f"{dt.condition_name} ({dt.comparison_operator} {dt.cutoff_value} {dt.unit}). "
+                    f"Clinical evaluation required; not an autonomous diagnosis."
+                )
+
+        if inf_state == "ABSENT":
+            upper_bound = 150.0 if (patient.biological_sex or "").lower() == "female" else 200.0
+            ref_text = f"WHO 2020 (No Inflammation): 15.0 - {upper_bound:g} ug/L (Decision Limits)"
+            if low_hit:
+                status = MetricStatus.LOW
+                severity = SeverityLevel.MILD_LOW
+                is_abnormal = True
+                cat_label = "WHO Iron Deficiency (< 15 ug/L, No Inflammation)"
+            elif high_hit:
+                status = MetricStatus.ELEVATED
+                severity = SeverityLevel.MILD_HIGH
+                is_abnormal = True
+                cat_label = f"WHO Iron Overload Risk (> {upper_bound:g} ug/L, No Inflammation)"
+            else:
+                status = MetricStatus.NORMAL
+                severity = SeverityLevel.OPTIMAL
+                is_abnormal = False
+                cat_label = "Within WHO Non-Inflammatory Decision Limits"
+            gauge_pos = self.calculate_gauge_percent(eval_value, 15.0, upper_bound, crit_low=0.0, crit_high=upper_bound * 1.5)
+        else:
+            # inf_state == "PRESENT"
+            has_overload_500 = any(dt.cutoff_value == 500.0 for dt in th_res.applicable_thresholds)
+            ref_text = (
+                "WHO 2020 (Inflammation Present): 70.0 - 500.0 ug/L (Decision Limits)"
+                if has_overload_500
+                else "WHO 2020 (Inflammation Present): >= 70.0 ug/L Deficiency Cutoff"
+            )
+            if low_hit:
+                status = MetricStatus.LOW
+                severity = SeverityLevel.MILD_LOW
+                is_abnormal = True
+                cat_label = "WHO Iron Deficiency (< 70 ug/L, With Inflammation)"
+            elif high_hit:
+                status = MetricStatus.ELEVATED
+                severity = SeverityLevel.MILD_HIGH
+                is_abnormal = True
+                cat_label = "WHO Iron Overload Risk (> 500 ug/L, With Inflammation)"
+            else:
+                status = MetricStatus.NORMAL
+                severity = SeverityLevel.OPTIMAL
+                is_abnormal = False
+                cat_label = "Within WHO Inflammatory Decision Limits"
+            gauge_pos = self.calculate_gauge_percent(eval_value, 70.0, 500.0, crit_low=0.0, crit_high=750.0)
+
+        inf_note = inflammation_source_note or f"Inflammation status: {inf_state}."
+        note = f"{cat_label}. {inf_note} {disclaimer}"
+
+        return ClinicalFinding(
+            metric_id="ferritin",
+            biomarker_name=raw_label,
+            category="IRON_INFLAMMATION_PROFILE",
+            detected_value=eval_value,
+            unit="ug/L",
+            reference_range_text=ref_text,
+            status=status,
+            severity=severity,
+            gauge_percent=gauge_pos,
+            is_abnormal=is_abnormal,
+            is_critical=False,
+            clinical_note=note,
+            associated_protocol_ids=[],
+            diagnostic_alerts=matched_alerts,
+            conversion_applied=conv_info,
+            clinical_category=cat_label,
+        )
+
+    def _resolve_inflammation_context(
+        self,
+        findings: List[ClinicalFinding],
+        patient: PatientContext,
+    ) -> tuple:
+        """
+        Derives inflammation context from measured CRP (> 5 mg/L) and AGP (> 1 g/L) findings.
+        Never infers ABSENT from missing markers; flags contradictions between measured markers and ABSENT.
+        """
+        crp_f = next((f for f in findings if f.metric_id == "crp" and f.status not in (MetricStatus.INCONCLUSIVE, MetricStatus.UNKNOWN)), None)
+        agp_f = next((f for f in findings if f.metric_id == "agp" and f.status not in (MetricStatus.INCONCLUSIVE, MetricStatus.UNKNOWN)), None)
+
+        crp_elevated = (crp_f.detected_value > 5.0) if (crp_f and crp_f.detected_value is not None) else None
+        agp_elevated = (agp_f.detected_value > 1.0) if (agp_f and agp_f.detected_value is not None) else None
+
+        caller_inf = (patient.inflammation_status or "UNKNOWN").strip().upper()
+        if caller_inf == "ABSENT" and (crp_elevated is True or agp_elevated is True):
+            return (
+                patient,
+                None,
+                "Measured CRP (> 5 mg/L) or AGP (> 1 g/L) indicates inflammation, contradicting stated inflammation_status='ABSENT'.",
+            )
+
+        if crp_elevated is True or agp_elevated is True:
+            eff_patient = PatientContext(
+                age_years=patient.age_years,
+                biological_sex=patient.biological_sex,
+                is_pregnant=patient.is_pregnant,
+                gestational_age_weeks=patient.gestational_age_weeks,
+                gestational_trimester=patient.gestational_trimester,
+                institutional_context=patient.institutional_context,
+                inflammation_status="PRESENT",
+            )
+            return eff_patient, "Inflammation status derived as PRESENT from measured CRP (> 5 mg/L) and/or AGP (> 1 g/L).", None
+
+        if crp_elevated is False and agp_elevated is False and caller_inf != "PRESENT":
+            eff_patient = PatientContext(
+                age_years=patient.age_years,
+                biological_sex=patient.biological_sex,
+                is_pregnant=patient.is_pregnant,
+                gestational_age_weeks=patient.gestational_age_weeks,
+                gestational_trimester=patient.gestational_trimester,
+                institutional_context=patient.institutional_context,
+                inflammation_status="ABSENT",
+            )
+            return eff_patient, "Inflammation status derived as ABSENT from measured CRP (<= 5 mg/L) and AGP (<= 1 g/L).", None
+
+        if caller_inf in ("PRESENT", "ABSENT"):
+            return patient, f"Inflammation status: {caller_inf} (explicitly provided).", None
+
+        return patient, None, None
+
     def analyze_report(
         self,
         report_text: str,
@@ -716,6 +1189,7 @@ class DiagnosticEngine:
         findings: List[ClinicalFinding] = []
         protocols_map: Dict[str, ClinicalProtocol] = {}
         seen_keys: Set[str] = set()
+        ferritin_inputs: Dict[int, tuple] = {}
 
         for obs in raw_observations:
             if obs.raw_key.lower() in seen_keys:
@@ -728,6 +1202,8 @@ class DiagnosticEngine:
                 raw_unit=obs.raw_unit,
                 patient=patient
             )
+            if finding.metric_id == "ferritin":
+                ferritin_inputs[len(findings)] = (obs.raw_key, obs.detected_value, obs.raw_unit)
 
             # Query dynamic clinical protocols for abnormal findings
             if finding.is_abnormal and hasattr(self.repository, "get_protocols_for_abnormal_metric"):
@@ -739,6 +1215,15 @@ class DiagnosticEngine:
                         finding.associated_protocol_ids.append(p.protocol_id)
 
             findings.append(finding)
+
+        if ferritin_inputs:
+            eff_patient, inf_note, contradiction = self._resolve_inflammation_context(findings, patient)
+            for idx, (r_lbl, d_val, r_unit) in ferritin_inputs.items():
+                findings[idx] = self._evaluate_ferritin_who_2020(
+                    r_lbl, d_val, r_unit, eff_patient,
+                    inflammation_source_note=inf_note,
+                    contradiction_reason=contradiction,
+                )
 
         return self._build_analysis_report(findings, protocols_map)
 
@@ -785,6 +1270,7 @@ class DiagnosticEngine:
         findings: List[ClinicalFinding] = []
         protocols_map: Dict[str, ClinicalProtocol] = {}
         seen_metrics: Set[str] = set()
+        ferritin_inputs: Dict[int, tuple] = {}
 
         for obs in normalized_observations:
             # Strict gate: only fully normalized VALID numeric observations enter Phase 2
@@ -810,6 +1296,14 @@ class DiagnosticEngine:
             if finding.conversion_applied is None and obs.conversion_audit is not None:
                 finding.conversion_applied = obs.conversion_audit.to_dict()
 
+            if finding.metric_id == "ferritin":
+                ferritin_inputs[len(findings)] = (
+                    obs.canonical_metric_id,
+                    obs.normalized_value,
+                    obs.normalized_unit,
+                    finding.conversion_applied,
+                )
+
             if finding.is_abnormal and hasattr(self.repository, "get_protocols_for_abnormal_metric"):
                 status_key = "LOW" if "Low" in finding.status.value else "ELEVATED"
                 triggered = self.repository.get_protocols_for_abnormal_metric(finding.metric_id, status_key)
@@ -819,6 +1313,18 @@ class DiagnosticEngine:
                         finding.associated_protocol_ids.append(p.protocol_id)
 
             findings.append(finding)
+
+        if ferritin_inputs:
+            eff_patient, inf_note, contradiction = self._resolve_inflammation_context(findings, patient)
+            for idx, (c_id, n_val, n_unit, conv_app) in ferritin_inputs.items():
+                re_eval = self._evaluate_ferritin_who_2020(
+                    c_id, n_val, n_unit, eff_patient,
+                    inflammation_source_note=inf_note,
+                    contradiction_reason=contradiction,
+                )
+                if re_eval.conversion_applied is None and conv_app is not None:
+                    re_eval.conversion_applied = conv_app
+                findings[idx] = re_eval
 
         return self._build_analysis_report(findings, protocols_map)
 

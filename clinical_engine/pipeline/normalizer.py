@@ -175,6 +175,11 @@ class UnitLexicalNormalizer:
         "mg/l": "mg/L",
         "mg / l": "mg/L",
 
+        "ug/l": "ug/L",
+        "µg/l": "ug/L",
+        "μg/l": "ug/L",
+        "ug / l": "ug/L",
+
         "ug/dl": "ug/dL",
         "µg/dl": "ug/dL",
         "μg/dl": "ug/dL",

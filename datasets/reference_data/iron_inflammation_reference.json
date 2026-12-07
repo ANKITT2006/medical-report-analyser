@@ -1,0 +1,265 @@
+{
+  "panel_category": "IRON_INFLAMMATION_PROFILE",
+  "schema_version": "1.2.0",
+  "last_reviewed_date": "2026-12-07",
+  "biomarkers": [
+    {
+      "metric_id": "ferritin",
+      "canonical_name": "Serum Ferritin",
+      "loinc_code": "2276-4",
+      "loinc_verification_status": "VERIFIED_REGISTRY",
+      "loinc_details": {
+        "loinc_version": "2.83 (August 2026)",
+        "component": "Ferritin",
+        "property": "Mass concentration (MCnc)",
+        "system_specimen": "Serum or Plasma (Ser/Plas)",
+        "scale_type": "Quantitative (Qn)",
+        "method_type": "Immunoassay"
+      },
+      "aliases": ["ferritin", "serum ferritin", "plasma ferritin", "ferritin level"],
+      "description": "Intracellular iron-storage protein and acute-phase reactant; reflects body iron stores in the absence of inflammation.",
+      "standard_unit": "ug/L",
+      "supported_alternative_units": [
+        {
+          "unit": "ng/mL",
+          "conversion_factor_to_standard": 1.0,
+          "conversion_formula": "ug/L = ng/mL * 1.0"
+        }
+      ],
+      "fasting_requirements": {
+        "is_required": false,
+        "recommended_hours": null,
+        "details": "Fasting is not required for serum ferritin measurement."
+      },
+      "measurement_context": {
+        "measurement_type": "DIRECT_MEASUREMENT",
+        "methodology": "Immunometric / chemiluminescent immunoassay",
+        "gestational_applicability_type": "PHYSIOLOGICAL_SHIFT",
+        "clinical_limitations": "Ferritin is an acute-phase reactant that increases during infection, inflammation, liver disease, or malignancy, potentially masking true iron deficiency. WHO 2020 decision thresholds are not universal laboratory reference intervals."
+      },
+      "data_concepts": {
+        "laboratory_reference_intervals": [],
+        "clinical_diagnostic_thresholds": [
+          {
+            "condition_name": "Iron Deficiency (WHO 2020, No Inflammation)",
+            "clinical_criteria": "Serum/plasma ferritin < 15 ug/L in apparently healthy non-pregnant individuals aged >= 18 years when inflammation is absent (CRP <= 5 mg/L and AGP <= 1 g/L).",
+            "cutoff_value": 15.0,
+            "comparison_operator": "<",
+            "unit": "ug/L",
+            "requires_repeat_confirmation": false,
+            "source_guideline": "WHO guideline on use of ferritin concentrations to assess iron status in individuals and populations (2020, ISBN 978-92-4-000012-4, CC BY-NC-SA 3.0 IGO)",
+            "verification_status": "VERIFIED",
+            "gender": "all",
+            "age_min_years": 18.0,
+            "age_max_years": 120.0,
+            "pregnancy_status": "NOT_PREGNANT",
+            "inflammation_status": "ABSENT"
+          },
+          {
+            "condition_name": "Iron Deficiency (WHO 2020, Inflammation Present)",
+            "clinical_criteria": "Serum/plasma ferritin < 70 ug/L in non-pregnant individuals aged >= 18 years with infection or inflammation (CRP > 5 mg/L or AGP > 1 g/L).",
+            "cutoff_value": 70.0,
+            "comparison_operator": "<",
+            "unit": "ug/L",
+            "requires_repeat_confirmation": false,
+            "source_guideline": "WHO guideline on use of ferritin concentrations to assess iron status in individuals and populations (2020, ISBN 978-92-4-000012-4, CC BY-NC-SA 3.0 IGO)",
+            "verification_status": "VERIFIED",
+            "gender": "all",
+            "age_min_years": 18.0,
+            "age_max_years": 120.0,
+            "pregnancy_status": "NOT_PREGNANT",
+            "inflammation_status": "PRESENT"
+          },
+          {
+            "condition_name": "Iron Overload Risk (WHO 2020, Healthy Female)",
+            "clinical_criteria": "Serum/plasma ferritin > 150 ug/L in apparently healthy non-pregnant females aged >= 18 years without inflammation.",
+            "cutoff_value": 150.0,
+            "comparison_operator": ">",
+            "unit": "ug/L",
+            "requires_repeat_confirmation": false,
+            "source_guideline": "WHO guideline on use of ferritin concentrations to assess iron status in individuals and populations (2020, ISBN 978-92-4-000012-4, CC BY-NC-SA 3.0 IGO)",
+            "verification_status": "VERIFIED",
+            "gender": "female",
+            "age_min_years": 18.0,
+            "age_max_years": 120.0,
+            "pregnancy_status": "NOT_PREGNANT",
+            "inflammation_status": "ABSENT"
+          },
+          {
+            "condition_name": "Iron Overload Risk (WHO 2020, Healthy Male)",
+            "clinical_criteria": "Serum/plasma ferritin > 200 ug/L in apparently healthy males aged >= 18 years without inflammation.",
+            "cutoff_value": 200.0,
+            "comparison_operator": ">",
+            "unit": "ug/L",
+            "requires_repeat_confirmation": false,
+            "source_guideline": "WHO guideline on use of ferritin concentrations to assess iron status in individuals and populations (2020, ISBN 978-92-4-000012-4, CC BY-NC-SA 3.0 IGO)",
+            "verification_status": "VERIFIED",
+            "gender": "male",
+            "age_min_years": 18.0,
+            "age_max_years": 120.0,
+            "pregnancy_status": "NOT_PREGNANT",
+            "inflammation_status": "ABSENT"
+          },
+          {
+            "condition_name": "Iron Overload Risk (WHO 2020, Non-Healthy / Inflammation Present)",
+            "clinical_criteria": "Serum/plasma ferritin > 500 ug/L in non-healthy non-pregnant adults aged >= 20 years with inflammation or underlying medical conditions; signals clinical evaluation rather than standalone diagnosis.",
+            "cutoff_value": 500.0,
+            "comparison_operator": ">",
+            "unit": "ug/L",
+            "requires_repeat_confirmation": false,
+            "source_guideline": "WHO guideline on use of ferritin concentrations to assess iron status in individuals and populations (2020, ISBN 978-92-4-000012-4, CC BY-NC-SA 3.0 IGO)",
+            "verification_status": "VERIFIED",
+            "gender": "all",
+            "age_min_years": 20.0,
+            "age_max_years": 120.0,
+            "pregnancy_status": "NOT_PREGNANT",
+            "inflammation_status": "PRESENT"
+          }
+        ],
+        "critical_laboratory_limits": [],
+        "treatment_targets": [],
+        "risk_classification_thresholds": []
+      },
+      "provenance": {
+        "primary_source_organization": "World Health Organization (WHO)",
+        "primary_document_title": "WHO guideline on use of ferritin concentrations to assess iron status in individuals and populations (ISBN 978-92-4-000012-4)",
+        "publication_year": 2020,
+        "source_url": "https://www.who.int/publications/i/item/9789240000124",
+        "verification_status": "VERIFIED_DOCUMENTED_SOURCE",
+        "clinical_notes": "Licensed under CC BY-NC-SA 3.0 IGO (non-commercial, attribution and ShareAlike required). Thresholds are clinical/public-health decision cutoffs, not universal laboratory reference intervals."
+      }
+    },
+    {
+      "metric_id": "crp",
+      "canonical_name": "C-Reactive Protein (CRP)",
+      "loinc_code": "1988-5",
+      "loinc_verification_status": "VERIFIED_REGISTRY",
+      "loinc_details": {
+        "loinc_version": "2.83 (August 2026)",
+        "component": "C reactive protein",
+        "property": "Mass concentration (MCnc)",
+        "system_specimen": "Serum or Plasma (Ser/Plas)",
+        "scale_type": "Quantitative (Qn)",
+        "method_type": "Immunoturbidimetric / Nephelometric"
+      },
+      "aliases": ["crp", "c-reactive protein", "c reactive protein", "serum crp"],
+      "description": "Acute-phase reactant protein used with AGP to detect acute infection or inflammation when interpreting serum ferritin.",
+      "standard_unit": "mg/L",
+      "supported_alternative_units": [
+        {
+          "unit": "mg/dL",
+          "conversion_factor_to_standard": 10.0,
+          "conversion_formula": "mg/L = mg/dL * 10.0"
+        }
+      ],
+      "fasting_requirements": {
+        "is_required": false,
+        "recommended_hours": null,
+        "details": "Fasting not required."
+      },
+      "measurement_context": {
+        "measurement_type": "DIRECT_MEASUREMENT",
+        "methodology": "Immunoturbidimetric or immunonephelometric assay",
+        "gestational_applicability_type": "PHYSIOLOGICAL_SHIFT",
+        "clinical_limitations": "Used per WHO 2020 (> 5 mg/L) to identify acute inflammation for ferritin interpretation; not a standalone diagnostic test."
+      },
+      "data_concepts": {
+        "laboratory_reference_intervals": [],
+        "clinical_diagnostic_thresholds": [
+          {
+            "condition_name": "Acute Inflammation / Infection Context (WHO 2020)",
+            "clinical_criteria": "CRP > 5.0 mg/L indicates acute infection or inflammation for ferritin interpretation per WHO 2020.",
+            "cutoff_value": 5.0,
+            "comparison_operator": ">",
+            "unit": "mg/L",
+            "requires_repeat_confirmation": false,
+            "source_guideline": "WHO guideline on use of ferritin concentrations to assess iron status in individuals and populations (2020, ISBN 978-92-4-000012-4, CC BY-NC-SA 3.0 IGO)",
+            "verification_status": "VERIFIED",
+            "gender": "all",
+            "age_min_years": 18.0,
+            "age_max_years": 120.0,
+            "pregnancy_status": "NOT_PREGNANT",
+            "inflammation_status": "ALL"
+          }
+        ],
+        "critical_laboratory_limits": [],
+        "treatment_targets": [],
+        "risk_classification_thresholds": []
+      },
+      "provenance": {
+        "primary_source_organization": "World Health Organization (WHO)",
+        "primary_document_title": "WHO guideline on use of ferritin concentrations to assess iron status in individuals and populations (ISBN 978-92-4-000012-4)",
+        "publication_year": 2020,
+        "source_url": "https://www.who.int/publications/i/item/9789240000124",
+        "verification_status": "VERIFIED_DOCUMENTED_SOURCE",
+        "clinical_notes": "Licensed under CC BY-NC-SA 3.0 IGO."
+      }
+    },
+    {
+      "metric_id": "agp",
+      "canonical_name": "Alpha-1-Acid Glycoprotein (AGP)",
+      "loinc_code": "2685-6",
+      "loinc_verification_status": "VERIFIED_REGISTRY",
+      "loinc_details": {
+        "loinc_version": "2.83 (August 2026)",
+        "component": "Alpha-1-acid glycoprotein",
+        "property": "Mass concentration (MCnc)",
+        "system_specimen": "Serum or Plasma (Ser/Plas)",
+        "scale_type": "Quantitative (Qn)",
+        "method_type": "Immunoturbidimetric / Nephelometric"
+      },
+      "aliases": ["agp", "alpha-1-acid glycoprotein", "alpha 1 acid glycoprotein", "orosomucoid"],
+      "description": "Acute-phase protein (orosomucoid) rising more slowly than CRP, used to detect subclinical or chronic inflammation during ferritin interpretation.",
+      "standard_unit": "g/L",
+      "supported_alternative_units": [
+        {
+          "unit": "mg/dL",
+          "conversion_factor_to_standard": 0.01,
+          "conversion_formula": "g/L = mg/dL * 0.01"
+        }
+      ],
+      "fasting_requirements": {
+        "is_required": false,
+        "recommended_hours": null,
+        "details": "Fasting not required."
+      },
+      "measurement_context": {
+        "measurement_type": "DIRECT_MEASUREMENT",
+        "methodology": "Immunoturbidimetric or immunonephelometric assay",
+        "gestational_applicability_type": "PHYSIOLOGICAL_SHIFT",
+        "clinical_limitations": "Used per WHO 2020 (> 1 g/L) to identify subacute or chronic inflammation for ferritin interpretation."
+      },
+      "data_concepts": {
+        "laboratory_reference_intervals": [],
+        "clinical_diagnostic_thresholds": [
+          {
+            "condition_name": "Subacute / Chronic Inflammation Context (WHO 2020)",
+            "clinical_criteria": "AGP > 1.0 g/L indicates subacute or chronic inflammation for ferritin interpretation per WHO 2020.",
+            "cutoff_value": 1.0,
+            "comparison_operator": ">",
+            "unit": "g/L",
+            "requires_repeat_confirmation": false,
+            "source_guideline": "WHO guideline on use of ferritin concentrations to assess iron status in individuals and populations (2020, ISBN 978-92-4-000012-4, CC BY-NC-SA 3.0 IGO)",
+            "verification_status": "VERIFIED",
+            "gender": "all",
+            "age_min_years": 18.0,
+            "age_max_years": 120.0,
+            "pregnancy_status": "NOT_PREGNANT",
+            "inflammation_status": "ALL"
+          }
+        ],
+        "critical_laboratory_limits": [],
+        "treatment_targets": [],
+        "risk_classification_thresholds": []
+      },
+      "provenance": {
+        "primary_source_organization": "World Health Organization (WHO)",
+        "primary_document_title": "WHO guideline on use of ferritin concentrations to assess iron status in individuals and populations (ISBN 978-92-4-000012-4)",
+        "publication_year": 2020,
+        "source_url": "https://www.who.int/publications/i/item/9789240000124",
+        "verification_status": "VERIFIED_DOCUMENTED_SOURCE",
+        "clinical_notes": "Licensed under CC BY-NC-SA 3.0 IGO."
+      }
+    }
+  ]
+}

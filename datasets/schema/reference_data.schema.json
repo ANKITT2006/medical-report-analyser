@@ -20,7 +20,8 @@
         "DIABETES_PROFILE",
         "KFT",
         "LFT",
-        "THYROID_PROFILE"
+        "THYROID_PROFILE",
+        "IRON_INFLAMMATION_PROFILE"
       ]
     },
     "schema_version": {
@@ -77,7 +78,10 @@
               "bilirubin_total",
               "albumin",
               "tsh",
-              "free_t4"
+              "free_t4",
+              "ferritin",
+              "crp",
+              "agp"
             ]
           },
           "canonical_name": {

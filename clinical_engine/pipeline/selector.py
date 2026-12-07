@@ -356,11 +356,14 @@ class DeterministicClinicalSelector:
 
         # 3. Pregnancy status
         if threshold.pregnancy_status is not None and threshold.pregnancy_status.upper() != "ALL":
-            if patient.is_pregnant is None:
+            eff_pregnant = patient.is_pregnant
+            if eff_pregnant is None and patient.biological_sex and patient.biological_sex.lower() == "male":
+                eff_pregnant = False
+            if eff_pregnant is None:
                 missing.append("pregnancy_status")
             else:
                 req_preg = threshold.pregnancy_status.upper() == "PREGNANT"
-                if patient.is_pregnant != req_preg:
+                if eff_pregnant != req_preg:
                     return ThresholdApplicabilityStatus.NOT_APPLICABLE, []
 
         # 4. Inflammation status (missing/UNKNOWN must never be treated as ABSENT)

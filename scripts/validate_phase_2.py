@@ -191,6 +191,7 @@ def main():
         "KFT": ["creatinine", "urea", "bun", "egfr", "uric_acid"],
         "LFT": ["alt_sgpt", "ast_sgot", "alp", "bilirubin_total", "albumin"],
         "THYROID_PROFILE": ["tsh", "free_t4"],
+        "IRON_INFLAMMATION_PROFILE": ["ferritin", "crp", "agp"],
     }
 
     ref_files = [
@@ -200,6 +201,7 @@ def main():
         project_root / "datasets/reference_data/kft_reference.json",
         project_root / "datasets/reference_data/lft_reference.json",
         project_root / "datasets/reference_data/thyroid_reference.json",
+        project_root / "datasets/reference_data/iron_inflammation_reference.json",
     ]
 
     seen_metric_ids = set()
@@ -281,8 +283,8 @@ def main():
             targets = dc.get("treatment_targets", [])
             tiers = dc.get("risk_classification_thresholds", [])
 
-            if not intervals:
-                errors.append(f"[INTERVAL ERROR] Metric '{mid}' has no laboratory_reference_intervals defined.")
+            if not intervals and not diag_cutoffs:
+                errors.append(f"[INTERVAL ERROR] Metric '{mid}' has neither laboratory_reference_intervals nor clinical_diagnostic_thresholds defined.")
 
             total_intervals += len(intervals)
             total_diagnostic_cutoffs += len(diag_cutoffs)
@@ -372,8 +374,8 @@ def main():
     print("\n" + "=" * 70)
     print("  VALIDATION SUMMARY")
     print("=" * 70)
-    print(f"Total Canonical Biomarkers Cataloged : {len(seen_metric_ids)} / 27")
-    print(f"Total Unique LOINC Codes (LOINC 2.83): {len(seen_loinc_codes)} / 27")
+    print(f"Total Canonical Biomarkers Cataloged : {len(seen_metric_ids)} / 30")
+    print(f"Total Unique LOINC Codes (LOINC 2.83): {len(seen_loinc_codes)} / 30")
     print(f"Total Reference Intervals Validated  : {total_intervals}")
     print(f"Total Diagnostic Cutoffs Validated   : {total_diagnostic_cutoffs}")
     print(f"Total Critical Limits Validated      : {total_critical_limits}")

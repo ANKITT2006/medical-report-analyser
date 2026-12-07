@@ -193,7 +193,7 @@ class TestPhase4241EgfrKdigoCategoryEvaluation(unittest.TestCase):
             js_src = f.read()
         self.assertIn("KDIGO G2: Mildly Decreased GFR", js_src)
         self.assertIn("badge-neutral", js_src)
-        self.assertIn("KDIGO Category: ${escapeHtml(m.clinicalCategory)}", js_src)
+        self.assertIn("KDIGO Category: ${m.clinicalCategory}", js_src)
         self.assertIn("escapeHtml(m.displayStatus || m.status)", js_src)
 
 
