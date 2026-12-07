@@ -8,7 +8,7 @@ from typing import List, Optional, Dict, Any
 from enum import Enum
 
 try:
-    from pydantic import BaseModel, Field
+    from pydantic import BaseModel, Field, model_validator
 
     class SeverityLevel(str, Enum):
         OPTIMAL = "OPTIMAL"
@@ -37,6 +37,17 @@ try:
     class InflammationStatus(str, Enum):
         PRESENT = "PRESENT"
         ABSENT = "ABSENT"
+        UNKNOWN = "UNKNOWN"
+
+    class MenstrualStatus(str, Enum):
+        MENSTRUATING = "MENSTRUATING"
+        NOT_MENSTRUATING = "NOT_MENSTRUATING"
+        UNKNOWN = "UNKNOWN"
+        NOT_APPLICABLE = "NOT_APPLICABLE"
+
+    class HealthStatus(str, Enum):
+        APPARENTLY_HEALTHY = "APPARENTLY_HEALTHY"
+        NON_HEALTHY = "NON_HEALTHY"
         UNKNOWN = "UNKNOWN"
 
     class ThresholdApplicabilityStatus(str, Enum):
@@ -348,9 +359,16 @@ try:
         age_max_years: Optional[float] = None
         pregnancy_status: Optional[str] = None
         inflammation_status: Optional[str] = None
+        menstrual_status: Optional[str] = None
+        health_status: Optional[str] = None
         confirmation_timeframe: Optional[str] = None
 
-        def __init__(self, **data):
+        @model_validator(mode="before")
+        @classmethod
+        def _validate_and_normalize(cls, data: Any) -> Any:
+            if not isinstance(data, dict):
+                return data
+            data = dict(data)
             if data.get("gender") is not None:
                 g = str(data["gender"]).strip().lower()
                 if g not in ("all", "male", "female"):
@@ -368,6 +386,18 @@ try:
                 if inf not in ("PRESENT", "ABSENT", "ALL"):
                     raise ValueError(f"Invalid DiagnosticThreshold inflammation_status '{data['inflammation_status']}'.")
                 data["inflammation_status"] = inf
+            if data.get("menstrual_status") is not None:
+                ms = str(data["menstrual_status"]).strip().upper()
+                if ms not in ("MENSTRUATING", "NOT_MENSTRUATING", "ALL"):
+                    raise ValueError(f"Invalid DiagnosticThreshold menstrual_status '{data['menstrual_status']}'.")
+                data["menstrual_status"] = ms
+            if data.get("gender") == "male" and data.get("menstrual_status") in ("MENSTRUATING", "NOT_MENSTRUATING"):
+                raise ValueError("Contradictory applicability: biological male cannot require menstrual_status.")
+            if data.get("health_status") is not None:
+                hs = str(data["health_status"]).strip().upper()
+                if hs not in ("APPARENTLY_HEALTHY", "NON_HEALTHY", "ALL"):
+                    raise ValueError(f"Invalid DiagnosticThreshold health_status '{data['health_status']}'.")
+                data["health_status"] = hs
             amin = data.get("age_min_years")
             amax = data.get("age_max_years")
             if amin is not None and (amin < 0 or amin > 120):
@@ -376,7 +406,7 @@ try:
                 raise ValueError(f"Invalid age_max_years: {amax}. Must be within [0, 120].")
             if amin is not None and amax is not None and amin > amax:
                 raise ValueError(f"Invalid age range: age_min_years ({amin}) > age_max_years ({amax}).")
-            super().__init__(**data)
+            return data
 
     class TreatmentTarget(BaseModel):
         target_id: Optional[int] = None
@@ -446,8 +476,15 @@ try:
         fasting_confirmed: Optional[bool] = None   # True, False, or None
         pregnancy_status: Optional[str] = None     # Optional alias for is_pregnant
         inflammation_status: Optional[str] = None  # Controlled: PRESENT, ABSENT, UNKNOWN
+        menstrual_status: Optional[str] = None     # Controlled: MENSTRUATING, NOT_MENSTRUATING, UNKNOWN, NOT_APPLICABLE
+        health_status: Optional[str] = None        # Controlled: APPARENTLY_HEALTHY, NON_HEALTHY, UNKNOWN
 
-        def __init__(self, **data):
+        @model_validator(mode="before")
+        @classmethod
+        def _validate_and_normalize(cls, data: Any) -> Any:
+            if not isinstance(data, dict):
+                return data
+            data = dict(data)
             if "pregnancy_status" in data and ("is_pregnant" not in data or data["is_pregnant"] is None):
                 ps = data.get("pregnancy_status")
                 if ps is not None:
@@ -468,7 +505,27 @@ try:
                         f"Invalid inflammation_status '{raw_inf}'. Allowed values: PRESENT, ABSENT, UNKNOWN."
                     )
                 data["inflammation_status"] = inf_upper
-            super().__init__(**data)
+            raw_ms = data.get("menstrual_status")
+            if raw_ms is None or not str(raw_ms).strip():
+                data["menstrual_status"] = MenstrualStatus.UNKNOWN.value
+            else:
+                ms_upper = str(raw_ms).strip().upper()
+                if ms_upper not in ("MENSTRUATING", "NOT_MENSTRUATING", "UNKNOWN", "NOT_APPLICABLE"):
+                    raise ValueError(
+                        f"Invalid menstrual_status '{raw_ms}'. Allowed values: MENSTRUATING, NOT_MENSTRUATING, UNKNOWN, NOT_APPLICABLE."
+                    )
+                data["menstrual_status"] = ms_upper
+            raw_hs = data.get("health_status")
+            if raw_hs is None or not str(raw_hs).strip():
+                data["health_status"] = HealthStatus.UNKNOWN.value
+            else:
+                hs_upper = str(raw_hs).strip().upper()
+                if hs_upper not in ("APPARENTLY_HEALTHY", "NON_HEALTHY", "UNKNOWN"):
+                    raise ValueError(
+                        f"Invalid health_status '{raw_hs}'. Allowed values: APPARENTLY_HEALTHY, NON_HEALTHY, UNKNOWN."
+                    )
+                data["health_status"] = hs_upper
+            return data
 
     class IntervalSelectionResult(BaseModel):
         interval: Optional[ReferenceInterval] = None
@@ -573,6 +630,17 @@ except ImportError:
     class InflammationStatus(str, Enum):
         PRESENT = "PRESENT"
         ABSENT = "ABSENT"
+        UNKNOWN = "UNKNOWN"
+
+    class MenstrualStatus(str, Enum):
+        MENSTRUATING = "MENSTRUATING"
+        NOT_MENSTRUATING = "NOT_MENSTRUATING"
+        UNKNOWN = "UNKNOWN"
+        NOT_APPLICABLE = "NOT_APPLICABLE"
+
+    class HealthStatus(str, Enum):
+        APPARENTLY_HEALTHY = "APPARENTLY_HEALTHY"
+        NON_HEALTHY = "NON_HEALTHY"
         UNKNOWN = "UNKNOWN"
 
     class ThresholdApplicabilityStatus(str, Enum):
@@ -880,6 +948,8 @@ except ImportError:
         age_max_years: Optional[float] = None
         pregnancy_status: Optional[str] = None
         inflammation_status: Optional[str] = None
+        menstrual_status: Optional[str] = None
+        health_status: Optional[str] = None
         confirmation_timeframe: Optional[str] = None
 
         def __post_init__(self):
@@ -897,6 +967,16 @@ except ImportError:
                 self.inflammation_status = str(self.inflammation_status).strip().upper()
                 if self.inflammation_status not in ("PRESENT", "ABSENT", "ALL"):
                     raise ValueError(f"Invalid inflammation_status '{self.inflammation_status}'.")
+            if self.menstrual_status is not None:
+                self.menstrual_status = str(self.menstrual_status).strip().upper()
+                if self.menstrual_status not in ("MENSTRUATING", "NOT_MENSTRUATING", "ALL"):
+                    raise ValueError(f"Invalid menstrual_status '{self.menstrual_status}'.")
+            if self.gender == "male" and self.menstrual_status in ("MENSTRUATING", "NOT_MENSTRUATING"):
+                raise ValueError("Contradictory applicability: biological male cannot require menstrual_status.")
+            if self.health_status is not None:
+                self.health_status = str(self.health_status).strip().upper()
+                if self.health_status not in ("APPARENTLY_HEALTHY", "NON_HEALTHY", "ALL"):
+                    raise ValueError(f"Invalid health_status '{self.health_status}'.")
             if self.age_min_years is not None and (self.age_min_years < 0 or self.age_min_years > 120):
                 raise ValueError(f"Invalid age_min_years: {self.age_min_years}.")
             if self.age_max_years is not None and (self.age_max_years < 0 or self.age_max_years > 120):
@@ -977,6 +1057,8 @@ except ImportError:
         fasting_confirmed: Optional[bool] = None
         pregnancy_status: Optional[str] = None
         inflammation_status: Optional[str] = None
+        menstrual_status: Optional[str] = None
+        health_status: Optional[str] = None
 
         def __post_init__(self):
             if self.pregnancy_status is not None and self.is_pregnant is None:
@@ -994,6 +1076,20 @@ except ImportError:
                 if inf_upper not in ("PRESENT", "ABSENT", "UNKNOWN"):
                     raise ValueError(f"Invalid inflammation_status '{self.inflammation_status}'.")
                 self.inflammation_status = inf_upper
+            if self.menstrual_status is None or not str(self.menstrual_status).strip():
+                self.menstrual_status = MenstrualStatus.UNKNOWN.value
+            else:
+                ms_upper = str(self.menstrual_status).strip().upper()
+                if ms_upper not in ("MENSTRUATING", "NOT_MENSTRUATING", "UNKNOWN", "NOT_APPLICABLE"):
+                    raise ValueError(f"Invalid menstrual_status '{self.menstrual_status}'.")
+                self.menstrual_status = ms_upper
+            if self.health_status is None or not str(self.health_status).strip():
+                self.health_status = HealthStatus.UNKNOWN.value
+            else:
+                hs_upper = str(self.health_status).strip().upper()
+                if hs_upper not in ("APPARENTLY_HEALTHY", "NON_HEALTHY", "UNKNOWN"):
+                    raise ValueError(f"Invalid health_status '{self.health_status}'.")
+                self.health_status = hs_upper
 
     @dataclass
     class IntervalSelectionResult:

@@ -55,6 +55,8 @@ _ALLOWED_CONTEXT_FIELDS = {
     "gestational_trimester",
     "institutional_context",
     "inflammation_status",
+    "menstrual_status",
+    "health_status",
 }
 
 MIN_SUPPORTED_AGE_YEARS = 18.0
@@ -122,6 +124,42 @@ def parse_and_validate_inflammation_status(raw_val: Any) -> Tuple[str, Optional[
             400,
             "INVALID_INFLAMMATION_STATUS",
             f"Invalid inflammation_status '{raw_val}'. Allowed values: PRESENT, ABSENT, UNKNOWN.",
+        )
+    return s, None
+
+
+def parse_and_validate_menstrual_status(raw_val: Any) -> Tuple[str, Optional[Tuple[int, str, str]]]:
+    """Validates optional menstrual_status: MENSTRUATING, NOT_MENSTRUATING, UNKNOWN, NOT_APPLICABLE."""
+    if raw_val is None:
+        return "UNKNOWN", None
+    if isinstance(raw_val, bool):
+        return "UNKNOWN", (400, "INVALID_MENSTRUAL_STATUS", "Invalid menstrual_status boolean.")
+    s = str(raw_val).strip().upper()
+    if not s:
+        return "UNKNOWN", None
+    if s not in ("MENSTRUATING", "NOT_MENSTRUATING", "UNKNOWN", "NOT_APPLICABLE"):
+        return "UNKNOWN", (
+            400,
+            "INVALID_MENSTRUAL_STATUS",
+            f"Invalid menstrual_status '{raw_val}'. Allowed values: MENSTRUATING, NOT_MENSTRUATING, UNKNOWN, NOT_APPLICABLE.",
+        )
+    return s, None
+
+
+def parse_and_validate_health_status(raw_val: Any) -> Tuple[str, Optional[Tuple[int, str, str]]]:
+    """Validates optional health_status: APPARENTLY_HEALTHY, NON_HEALTHY, UNKNOWN."""
+    if raw_val is None:
+        return "UNKNOWN", None
+    if isinstance(raw_val, bool):
+        return "UNKNOWN", (400, "INVALID_HEALTH_STATUS", "Invalid health_status boolean.")
+    s = str(raw_val).strip().upper()
+    if not s:
+        return "UNKNOWN", None
+    if s not in ("APPARENTLY_HEALTHY", "NON_HEALTHY", "UNKNOWN"):
+        return "UNKNOWN", (
+            400,
+            "INVALID_HEALTH_STATUS",
+            f"Invalid health_status '{raw_val}'. Allowed values: APPARENTLY_HEALTHY, NON_HEALTHY, UNKNOWN.",
         )
     return s, None
 
@@ -375,6 +413,26 @@ def process_document_upload(
             "message": err_msg,
             "clinical_report": None,
         }
+    ms_status, ms_err = parse_and_validate_menstrual_status(context_fields.get("menstrual_status"))
+    if ms_err is not None:
+        err_http, err_code, err_msg = ms_err
+        return err_http, {
+            "status": "error",
+            "document_processing_status": DocumentProcessingStatus.EXTRACTION_FAILED.value,
+            "error": {"code": err_code, "message": err_msg},
+            "message": err_msg,
+            "clinical_report": None,
+        }
+    hs_status, hs_err = parse_and_validate_health_status(context_fields.get("health_status"))
+    if hs_err is not None:
+        err_http, err_code, err_msg = hs_err
+        return err_http, {
+            "status": "error",
+            "document_processing_status": DocumentProcessingStatus.EXTRACTION_FAILED.value,
+            "error": {"code": err_code, "message": err_msg},
+            "message": err_msg,
+            "clinical_report": None,
+        }
 
     eligible_count = norm_status_counts.get(IngestionStatus.VALID.value, 0)
     clinical_report_dict: Optional[Dict[str, Any]] = None
@@ -391,6 +449,8 @@ def process_document_upload(
             gestational_age_weeks=gest_weeks,
             gestational_trimester=gest_tri,
             inflammation_status=inf_status,
+            menstrual_status=ms_status,
+            health_status=hs_status,
         )
         clinical_report_dict = report.to_dict()
         clinical_findings = clinical_report_dict.get("findings", [])
@@ -513,6 +573,24 @@ class MedicalReportHandler(BaseHTTPRequestHandler):
                     )
                     return
 
+                ms_status, ms_err = parse_and_validate_menstrual_status(data.get("menstrual_status"))
+                if ms_err is not None:
+                    err_http, err_code, err_msg = ms_err
+                    self._send_json(
+                        err_http,
+                        {"status": "error", "error": {"code": err_code, "message": err_msg}, "message": err_msg},
+                    )
+                    return
+
+                hs_status, hs_err = parse_and_validate_health_status(data.get("health_status"))
+                if hs_err is not None:
+                    err_http, err_code, err_msg = hs_err
+                    self._send_json(
+                        err_http,
+                        {"status": "error", "error": {"code": err_code, "message": err_msg}, "message": err_msg},
+                    )
+                    return
+
                 # Core execution via database-backed diagnostic engine
                 analysis_report = engine.analyze_report(
                     report_text=query,
@@ -523,6 +601,8 @@ class MedicalReportHandler(BaseHTTPRequestHandler):
                     gestational_age_weeks=data.get("gestational_age_weeks"),
                     gestational_trimester=data.get("gestational_trimester"),
                     inflammation_status=inf_status,
+                    menstrual_status=ms_status,
+                    health_status=hs_status,
                 )
                 self._send_json(200, analysis_report.to_dict())
             except Exception as e:

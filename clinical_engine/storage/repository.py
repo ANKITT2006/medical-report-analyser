@@ -173,6 +173,8 @@ class SQLClinicalRepository(ClinicalRepository):
                     age_max_years REAL,
                     pregnancy_status TEXT,
                     inflammation_status TEXT,
+                    menstrual_status TEXT,
+                    health_status TEXT,
                     confirmation_timeframe TEXT,
                     FOREIGN KEY (metric_id) REFERENCES lab_metrics(metric_id) ON DELETE CASCADE
                 )
@@ -293,6 +295,8 @@ class SQLClinicalRepository(ClinicalRepository):
             ("age_max_years", "REAL"),
             ("pregnancy_status", "TEXT"),
             ("inflammation_status", "TEXT"),
+            ("menstrual_status", "TEXT"),
+            ("health_status", "TEXT"),
             ("confirmation_timeframe", "TEXT"),
         ]
         for col_name, col_type in required_cols:
@@ -618,7 +622,7 @@ class SQLClinicalRepository(ClinicalRepository):
             conn.close()
 
     def get_diagnostic_thresholds(self, metric_id: str) -> List[DiagnosticThreshold]:
-        """Fetch all guideline clinical diagnostic thresholds for metric."""
+        """Fetch all guideline clinical diagnostic thresholds (including applicability metadata) for metric."""
         conn = self._get_connection()
         try:
             cursor = conn.cursor()
@@ -640,6 +644,8 @@ class SQLClinicalRepository(ClinicalRepository):
                     age_max_years=r["age_max_years"],
                     pregnancy_status=r["pregnancy_status"],
                     inflammation_status=r["inflammation_status"],
+                    menstrual_status=r["menstrual_status"],
+                    health_status=r["health_status"],
                     confirmation_timeframe=r["confirmation_timeframe"],
                 )
                 for r in cursor.fetchall()
@@ -952,14 +958,16 @@ class SQLClinicalRepository(ClinicalRepository):
                         (metric_id, condition_name, cutoff_value, comparison_operator, unit,
                          requires_repeat_confirmation, clinical_criteria, source_guideline, verification_status,
                          gender, age_min_years, age_max_years, pregnancy_status,
-                         inflammation_status, confirmation_timeframe)
-                        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                         inflammation_status, menstrual_status, health_status, confirmation_timeframe)
+                        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                     """, (
                         dt["metric_id"], dt["condition_name"], dt["cutoff_value"], dt["comparison_operator"],
                         dt["unit"], dt["requires_repeat_confirmation"], dt["clinical_criteria"],
                         dt["source_guideline"], dt["verification_status"],
                         dt.get("gender"), dt.get("age_min_years"), dt.get("age_max_years"),
-                        dt.get("pregnancy_status"), dt.get("inflammation_status"), dt.get("confirmation_timeframe"),
+                        dt.get("pregnancy_status"), dt.get("inflammation_status"),
+                        dt.get("menstrual_status"), dt.get("health_status"),
+                        dt.get("confirmation_timeframe"),
                     ))
                     counts["diagnostic_thresholds"] += 1
 

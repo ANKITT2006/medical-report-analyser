@@ -72,6 +72,8 @@ class TestPhase4243FerritinClinicalEvaluation(unittest.TestCase):
             "query": "Ferritin: 12 ng/mL\nCRP: 0.2 mg/dL\nAGP: 80 mg/dL",
             "gender": "female",
             "pregnancy_status": "not_pregnant",
+            "menstrual_status": "MENSTRUATING",
+            "health_status": "APPARENTLY_HEALTHY",
             "age_years": 30,
         })
         self.assertEqual(code, 200)
@@ -118,6 +120,8 @@ class TestPhase4243FerritinClinicalEvaluation(unittest.TestCase):
             "query": "Ferritin: 165 ug/L\nCRP: 1.0 mg/L\nAGP: 0.7 g/L",
             "gender": "female",
             "pregnancy_status": "not_pregnant",
+            "menstrual_status": "MENSTRUATING",
+            "health_status": "APPARENTLY_HEALTHY",
             "age_years": 35,
         })
         self.assertEqual(c_f, 200)
@@ -129,6 +133,7 @@ class TestPhase4243FerritinClinicalEvaluation(unittest.TestCase):
         c_m1, r_m1 = _post_analyze({
             "query": "Ferritin: 165 ug/L\nCRP: 1.0 mg/L\nAGP: 0.7 g/L",
             "gender": "male",
+            "health_status": "APPARENTLY_HEALTHY",
             "age_years": 35,
         })
         self.assertEqual(c_m1, 200)
@@ -138,6 +143,7 @@ class TestPhase4243FerritinClinicalEvaluation(unittest.TestCase):
         c_m2, r_m2 = _post_analyze({
             "query": "Ferritin: 220 ug/L\nCRP: 1.0 mg/L\nAGP: 0.7 g/L",
             "gender": "male",
+            "health_status": "APPARENTLY_HEALTHY",
             "age_years": 35,
         })
         self.assertEqual(c_m2, 200)
@@ -145,10 +151,11 @@ class TestPhase4243FerritinClinicalEvaluation(unittest.TestCase):
         self.assertEqual(f_m2["status"], "Elevated")
         self.assertIn("> 200", f_m2["clinical_category"])
 
-        # Non-healthy adult (age >= 20, inflammation PRESENT) > 500 ug/L -> Elevated
+        # Non-healthy adult (age >= 20, inflammation PRESENT, health_status=NON_HEALTHY) > 500 ug/L -> Elevated
         c_inf, r_inf = _post_analyze({
             "query": "Ferritin: 550 ug/L\nCRP: 15 mg/L",
             "gender": "male",
+            "health_status": "NON_HEALTHY",
             "age_years": 45,
         })
         self.assertEqual(c_inf, 200)
@@ -247,7 +254,8 @@ class TestPhase4243FerritinClinicalEvaluation(unittest.TestCase):
             b"AGP: 0.7 g/L\n"
         )
         code, doc_res = web_app.process_document_upload(
-            doc, "all_panels_with_ferritin.txt", "text/plain", {"gender": "male", "age_years": "65"}
+            doc, "all_panels_with_ferritin.txt", "text/plain",
+            {"gender": "male", "age_years": "65", "health_status": "APPARENTLY_HEALTHY"},
         )
         self.assertEqual(code, 200)
         report = doc_res["clinical_report"]

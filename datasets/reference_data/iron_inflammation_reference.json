@@ -41,7 +41,7 @@
         "laboratory_reference_intervals": [],
         "clinical_diagnostic_thresholds": [
           {
-            "condition_name": "Iron Deficiency (WHO 2020, No Inflammation)",
+            "condition_name": "Iron Deficiency (WHO 2020, Apparently Healthy, No Inflammation)",
             "clinical_criteria": "Serum/plasma ferritin < 15 ug/L in apparently healthy non-pregnant individuals aged >= 18 years when inflammation is absent (CRP <= 5 mg/L and AGP <= 1 g/L).",
             "cutoff_value": 15.0,
             "comparison_operator": "<",
@@ -53,7 +53,8 @@
             "age_min_years": 18.0,
             "age_max_years": 120.0,
             "pregnancy_status": "NOT_PREGNANT",
-            "inflammation_status": "ABSENT"
+            "inflammation_status": "ABSENT",
+            "health_status": "APPARENTLY_HEALTHY"
           },
           {
             "condition_name": "Iron Deficiency (WHO 2020, Inflammation Present)",
@@ -68,11 +69,12 @@
             "age_min_years": 18.0,
             "age_max_years": 120.0,
             "pregnancy_status": "NOT_PREGNANT",
-            "inflammation_status": "PRESENT"
+            "inflammation_status": "PRESENT",
+            "health_status": "ALL"
           },
           {
-            "condition_name": "Iron Overload Risk (WHO 2020, Healthy Female)",
-            "clinical_criteria": "Serum/plasma ferritin > 150 ug/L in apparently healthy non-pregnant females aged >= 18 years without inflammation.",
+            "condition_name": "Iron Overload Risk (WHO 2020, Apparently Healthy Menstruating Female)",
+            "clinical_criteria": "Serum/plasma ferritin > 150 ug/L in apparently healthy non-pregnant menstruating females aged >= 18 years without inflammation; requires additional clinical and laboratory evaluation.",
             "cutoff_value": 150.0,
             "comparison_operator": ">",
             "unit": "ug/L",
@@ -83,11 +85,30 @@
             "age_min_years": 18.0,
             "age_max_years": 120.0,
             "pregnancy_status": "NOT_PREGNANT",
-            "inflammation_status": "ABSENT"
+            "inflammation_status": "ABSENT",
+            "menstrual_status": "MENSTRUATING",
+            "health_status": "APPARENTLY_HEALTHY"
           },
           {
-            "condition_name": "Iron Overload Risk (WHO 2020, Healthy Male)",
-            "clinical_criteria": "Serum/plasma ferritin > 200 ug/L in apparently healthy males aged >= 18 years without inflammation.",
+            "condition_name": "Iron Overload Risk (WHO 2020, Apparently Healthy Non-Menstruating Female)",
+            "clinical_criteria": "Serum/plasma ferritin > 200 ug/L in apparently healthy non-pregnant non-menstruating females aged >= 18 years without inflammation; requires additional clinical and laboratory evaluation.",
+            "cutoff_value": 200.0,
+            "comparison_operator": ">",
+            "unit": "ug/L",
+            "requires_repeat_confirmation": false,
+            "source_guideline": "WHO guideline on use of ferritin concentrations to assess iron status in individuals and populations (2020, ISBN 978-92-4-000012-4, CC BY-NC-SA 3.0 IGO)",
+            "verification_status": "VERIFIED",
+            "gender": "female",
+            "age_min_years": 18.0,
+            "age_max_years": 120.0,
+            "pregnancy_status": "NOT_PREGNANT",
+            "inflammation_status": "ABSENT",
+            "menstrual_status": "NOT_MENSTRUATING",
+            "health_status": "APPARENTLY_HEALTHY"
+          },
+          {
+            "condition_name": "Iron Overload Risk (WHO 2020, Apparently Healthy Male)",
+            "clinical_criteria": "Serum/plasma ferritin > 200 ug/L in apparently healthy males aged >= 18 years without inflammation; requires additional clinical and laboratory evaluation.",
             "cutoff_value": 200.0,
             "comparison_operator": ">",
             "unit": "ug/L",
@@ -98,11 +119,12 @@
             "age_min_years": 18.0,
             "age_max_years": 120.0,
             "pregnancy_status": "NOT_PREGNANT",
-            "inflammation_status": "ABSENT"
+            "inflammation_status": "ABSENT",
+            "health_status": "APPARENTLY_HEALTHY"
           },
           {
-            "condition_name": "Iron Overload Risk (WHO 2020, Non-Healthy / Inflammation Present)",
-            "clinical_criteria": "Serum/plasma ferritin > 500 ug/L in non-healthy non-pregnant adults aged >= 20 years with inflammation or underlying medical conditions; signals clinical evaluation rather than standalone diagnosis.",
+            "condition_name": "Iron Overload Risk (WHO 2020, Non-Healthy Adult)",
+            "clinical_criteria": "Serum/plasma ferritin > 500 ug/L in non-healthy non-pregnant adults aged >= 20 years; requires additional clinical and laboratory evaluation rather than standalone diagnosis.",
             "cutoff_value": 500.0,
             "comparison_operator": ">",
             "unit": "ug/L",
@@ -113,7 +135,8 @@
             "age_min_years": 20.0,
             "age_max_years": 120.0,
             "pregnancy_status": "NOT_PREGNANT",
-            "inflammation_status": "PRESENT"
+            "inflammation_status": "ALL",
+            "health_status": "NON_HEALTHY"
           }
         ],
         "critical_laboratory_limits": [],

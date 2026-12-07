@@ -927,6 +927,30 @@ class DiagnosticEngine:
         contradiction_reason: Optional[str] = None,
     ) -> ClinicalFinding:
         """Evaluates Serum Ferritin (ug/L) using WHO 2020 decision thresholds and inflammation context."""
+        if (
+            patient.biological_sex
+            and patient.biological_sex.lower() == "male"
+            and patient.menstrual_status in ("MENSTRUATING", "NOT_MENSTRUATING")
+        ):
+            return ClinicalFinding(
+                metric_id="ferritin",
+                biomarker_name=raw_label,
+                category="IRON_INFLAMMATION_PROFILE",
+                detected_value=detected_val,
+                unit=raw_unit or "ug/L",
+                reference_range_text="Contradictory Context",
+                status=MetricStatus.INCONCLUSIVE,
+                severity=SeverityLevel.INCONCLUSIVE,
+                gauge_percent=50,
+                is_abnormal=False,
+                is_critical=False,
+                clinical_note=(
+                    f"Contradictory context: biological male cannot have "
+                    f"menstrual_status='{patient.menstrual_status}'."
+                ),
+                clinical_category="Inconclusive — Contradictory Context",
+            )
+
         ctx_halt = self._validate_adult_non_pregnant_context("ferritin", raw_label, detected_val, raw_unit, patient)
         if ctx_halt is not None:
             return ctx_halt
@@ -989,11 +1013,25 @@ class DiagnosticEngine:
             else []
         )
         th_res = DeterministicClinicalSelector.select_applicable_thresholds(thresholds, patient)
-        if th_res.status in (
+        # If inflammation is PRESENT and <70 deficiency threshold is applicable while >500 non-healthy
+        # threshold has missing health_status: allow <70 when eval_value < 70, but defer >500 when >= 70.
+        partial_present_deficiency_only = (
+            inf_state == "PRESENT"
+            and th_res.status == ThresholdApplicabilityStatus.INCONCLUSIVE_MISSING_CONTEXT
+            and th_res.missing_context_fields == ["health_status"]
+            and any(dt.cutoff_value == 70.0 for dt in th_res.applicable_thresholds)
+            and eval_value < 70.0
+        )
+        if not partial_present_deficiency_only and th_res.status in (
             ThresholdApplicabilityStatus.INCONCLUSIVE_MISSING_CONTEXT,
             ThresholdApplicabilityStatus.CONFLICTING_THRESHOLDS,
             ThresholdApplicabilityStatus.NOT_APPLICABLE,
         ):
+            deferred_msg = (
+                " WHO > 500 ug/L non-healthy threshold is deferred because health_status is UNKNOWN."
+                if inf_state == "PRESENT" and "health_status" in th_res.missing_context_fields
+                else ""
+            )
             return ClinicalFinding(
                 metric_id="ferritin",
                 biomarker_name=raw_label,
@@ -1006,7 +1044,7 @@ class DiagnosticEngine:
                 gauge_percent=50,
                 is_abnormal=False,
                 is_critical=False,
-                clinical_note=f"{th_res.inconclusive_reason or 'No applicable WHO 2020 thresholds.'} {disclaimer}",
+                clinical_note=f"{th_res.inconclusive_reason or 'No applicable WHO 2020 thresholds.'}{deferred_msg} {disclaimer}",
                 conversion_applied=conv_info,
                 clinical_category="Inconclusive — Missing Required Context",
             )
@@ -1032,9 +1070,17 @@ class DiagnosticEngine:
                     f"Clinical evaluation required; not an autonomous diagnosis."
                 )
 
+        overload_notice = (
+            " Elevated ferritin alone cannot establish iron overload or hemochromatosis; "
+            "additional clinical and laboratory evaluation is required."
+        )
+
         if inf_state == "ABSENT":
-            upper_bound = 150.0 if (patient.biological_sex or "").lower() == "female" else 200.0
-            ref_text = f"WHO 2020 (No Inflammation): 15.0 - {upper_bound:g} ug/L (Decision Limits)"
+            if (patient.biological_sex or "").lower() == "female" and patient.menstrual_status == "MENSTRUATING":
+                upper_bound = 150.0
+            else:
+                upper_bound = 200.0
+            ref_text = f"WHO 2020 (Apparently Healthy, No Inflammation): 15.0 - {upper_bound:g} ug/L (Decision Limits)"
             if low_hit:
                 status = MetricStatus.LOW
                 severity = SeverityLevel.MILD_LOW
@@ -1055,9 +1101,9 @@ class DiagnosticEngine:
             # inf_state == "PRESENT"
             has_overload_500 = any(dt.cutoff_value == 500.0 for dt in th_res.applicable_thresholds)
             ref_text = (
-                "WHO 2020 (Inflammation Present): 70.0 - 500.0 ug/L (Decision Limits)"
+                "WHO 2020 (Inflammation Present, Non-Healthy): 70.0 - 500.0 ug/L (Decision Limits)"
                 if has_overload_500
-                else "WHO 2020 (Inflammation Present): >= 70.0 ug/L Deficiency Cutoff"
+                else "WHO 2020 (Inflammation Present): < 70.0 ug/L Deficiency Cutoff"
             )
             if low_hit:
                 status = MetricStatus.LOW
@@ -1068,7 +1114,7 @@ class DiagnosticEngine:
                 status = MetricStatus.ELEVATED
                 severity = SeverityLevel.MILD_HIGH
                 is_abnormal = True
-                cat_label = "WHO Iron Overload Risk (> 500 ug/L, With Inflammation)"
+                cat_label = "WHO Iron Overload Risk (> 500 ug/L, Non-Healthy)"
             else:
                 status = MetricStatus.NORMAL
                 severity = SeverityLevel.OPTIMAL
@@ -1077,7 +1123,8 @@ class DiagnosticEngine:
             gauge_pos = self.calculate_gauge_percent(eval_value, 70.0, 500.0, crit_low=0.0, crit_high=750.0)
 
         inf_note = inflammation_source_note or f"Inflammation status: {inf_state}."
-        note = f"{cat_label}. {inf_note} {disclaimer}"
+        extra_overload = overload_notice if high_hit else ""
+        note = f"{cat_label}.{extra_overload} {inf_note} {disclaimer}"
 
         return ClinicalFinding(
             metric_id="ferritin",
@@ -1130,6 +1177,8 @@ class DiagnosticEngine:
                 gestational_trimester=patient.gestational_trimester,
                 institutional_context=patient.institutional_context,
                 inflammation_status="PRESENT",
+                menstrual_status=patient.menstrual_status,
+                health_status=patient.health_status,
             )
             return eff_patient, "Inflammation status derived as PRESENT from measured CRP (> 5 mg/L) and/or AGP (> 1 g/L).", None
 
@@ -1142,6 +1191,8 @@ class DiagnosticEngine:
                 gestational_trimester=patient.gestational_trimester,
                 institutional_context=patient.institutional_context,
                 inflammation_status="ABSENT",
+                menstrual_status=patient.menstrual_status,
+                health_status=patient.health_status,
             )
             return eff_patient, "Inflammation status derived as ABSENT from measured CRP (<= 5 mg/L) and AGP (<= 1 g/L).", None
 
@@ -1162,6 +1213,8 @@ class DiagnosticEngine:
         gestational_age_weeks: Optional[float] = None,
         gestational_trimester: Optional[int] = None,
         inflammation_status: Optional[str] = None,
+        menstrual_status: Optional[str] = None,
+        health_status: Optional[str] = None,
     ) -> AnalysisReport:
         """End-to-end clinical ingestion and evaluation pipeline."""
         final_age = age if age is not None else age_years
@@ -1183,6 +1236,8 @@ class DiagnosticEngine:
             gestational_trimester=gestational_trimester,
             institutional_context=institutional_context,
             inflammation_status=inflammation_status,
+            menstrual_status=menstrual_status,
+            health_status=health_status,
         )
 
         raw_observations = ClinicalReportParser.parse_text(report_text)
@@ -1239,6 +1294,8 @@ class DiagnosticEngine:
         gestational_age_weeks: Optional[float] = None,
         gestational_trimester: Optional[int] = None,
         inflammation_status: Optional[str] = None,
+        menstrual_status: Optional[str] = None,
+        health_status: Optional[str] = None,
     ) -> AnalysisReport:
         """
         Phase 3.3 -> Phase 2 clinical evaluation adapter.
@@ -1265,6 +1322,8 @@ class DiagnosticEngine:
             gestational_trimester=gestational_trimester,
             institutional_context=institutional_context,
             inflammation_status=inflammation_status,
+            menstrual_status=menstrual_status,
+            health_status=health_status,
         )
 
         findings: List[ClinicalFinding] = []

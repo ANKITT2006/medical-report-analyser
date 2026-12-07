@@ -160,6 +160,8 @@ class CanonicalReferenceAdapter:
                     "age_max_years": dt.get("age_max_years"),
                     "pregnancy_status": dt.get("pregnancy_status"),
                     "inflammation_status": dt.get("inflammation_status"),
+                    "menstrual_status": dt.get("menstrual_status"),
+                    "health_status": dt.get("health_status"),
                     "confirmation_timeframe": dt.get("confirmation_timeframe"),
                 })
 

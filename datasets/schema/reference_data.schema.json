@@ -290,6 +290,8 @@
         "age_max_years": { "type": ["number", "null"] },
         "pregnancy_status": { "type": ["string", "null"], "enum": ["NOT_PREGNANT", "PREGNANT", "ALL", null] },
         "inflammation_status": { "type": ["string", "null"], "enum": ["PRESENT", "ABSENT", "ALL", null] },
+        "menstrual_status": { "type": ["string", "null"], "enum": ["MENSTRUATING", "NOT_MENSTRUATING", "ALL", null] },
+        "health_status": { "type": ["string", "null"], "enum": ["APPARENTLY_HEALTHY", "NON_HEALTHY", "ALL", null] },
         "confirmation_timeframe": { "type": ["string", "null"] }
       }
     },
@@ -349,6 +351,8 @@
         "age_max_years": { "type": ["number", "null"] },
         "pregnancy_status": { "type": ["string", "null"], "enum": ["NOT_PREGNANT", "PREGNANT", "ALL", null] },
         "inflammation_status": { "type": ["string", "null"], "enum": ["PRESENT", "ABSENT", "ALL", null] },
+        "menstrual_status": { "type": ["string", "null"], "enum": ["MENSTRUATING", "NOT_MENSTRUATING", "ALL", null] },
+        "health_status": { "type": ["string", "null"], "enum": ["APPARENTLY_HEALTHY", "NON_HEALTHY", "ALL", null] },
         "confirmation_timeframe": { "type": ["string", "null"] }
       }
     },

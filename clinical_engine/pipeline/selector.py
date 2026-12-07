@@ -374,6 +374,24 @@ class DeterministicClinicalSelector:
             elif p_inf != threshold.inflammation_status.upper():
                 return ThresholdApplicabilityStatus.NOT_APPLICABLE, []
 
+        # 5. Menstrual status (never inferred from age, sex, or pregnancy)
+        if threshold.menstrual_status is not None and threshold.menstrual_status.upper() != "ALL":
+            if patient.biological_sex and patient.biological_sex.lower() == "male":
+                return ThresholdApplicabilityStatus.NOT_APPLICABLE, []
+            p_ms = (patient.menstrual_status or "UNKNOWN").strip().upper()
+            if p_ms in ("UNKNOWN", "NOT_APPLICABLE"):
+                missing.append("menstrual_status")
+            elif p_ms != threshold.menstrual_status.upper():
+                return ThresholdApplicabilityStatus.NOT_APPLICABLE, []
+
+        # 6. Overall health status (APPARENTLY_HEALTHY vs NON_HEALTHY; never inferred from CRP/AGP)
+        if threshold.health_status is not None and threshold.health_status.upper() != "ALL":
+            p_hs = (patient.health_status or "UNKNOWN").strip().upper()
+            if p_hs == "UNKNOWN":
+                missing.append("health_status")
+            elif p_hs != threshold.health_status.upper():
+                return ThresholdApplicabilityStatus.NOT_APPLICABLE, []
+
         if missing:
             return ThresholdApplicabilityStatus.INCONCLUSIVE_MISSING_CONTEXT, missing
         return ThresholdApplicabilityStatus.APPLICABLE, []
