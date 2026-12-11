@@ -207,6 +207,17 @@ class UnitLexicalNormalizer:
         "mmol/mol": "mmol/mol",
         "mmol / mol": "mmol/mol",
 
+        # Albumin-to-creatinine ratios (uACR)
+        "mg/g": "mg/g",
+        "mg / g": "mg/g",
+        "mg/gm": "mg/g",
+        "mg/g cr": "mg/g",
+        "mg/g creat": "mg/g",
+        "mg/mmol": "mg/mmol",
+        "mg / mmol": "mg/mmol",
+        "mg/mmol cr": "mg/mmol",
+        "mg/mmol creat": "mg/mmol",
+
         # Cell counts and volumes
         "/ul": "/uL",
         "/ ul": "/uL",

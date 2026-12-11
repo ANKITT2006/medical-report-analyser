@@ -66,28 +66,28 @@ class TestCanonicalPhase2(unittest.TestCase):
     # =========================================================================
 
     def test_reconciliation_entity_counts(self):
-        """Verify all 20 canonical biomarkers and normalized entities are loaded."""
-        self.assertEqual(self.counts["metrics"], 20)
+        """Verify all 21 canonical biomarkers (original 20 + uACR in KFT) and normalized entities are loaded."""
+        self.assertEqual(self.counts["metrics"], 21)
         self.assertEqual(self.counts["reference_intervals"], 26)
         self.assertEqual(self.counts["critical_limits"], 12)
-        self.assertEqual(self.counts["diagnostic_thresholds"], 22)
+        self.assertEqual(self.counts["diagnostic_thresholds"], 23)
         self.assertEqual(self.counts["treatment_targets"], 9)
-        self.assertEqual(self.counts["risk_thresholds"], 28)
-        self.assertEqual(self.counts["unit_conversions"], 21)
-        self.assertEqual(self.counts["clinical_contexts"], 20)
+        self.assertEqual(self.counts["risk_thresholds"], 31)
+        self.assertEqual(self.counts["unit_conversions"], 22)
+        self.assertEqual(self.counts["clinical_contexts"], 21)
         self.assertGreaterEqual(self.counts["aliases"], 80)
 
     def test_loinc_283_specifications(self):
-        """Verify all 20 biomarkers carry LOINC version 2.83 and complete LOINC properties."""
+        """Verify all 21 biomarkers carry LOINC version 2.83 and complete LOINC properties."""
         metrics = self.repo.list_all_metrics()
-        self.assertEqual(len(metrics), 20)
+        self.assertEqual(len(metrics), 21)
         
         conn = self.repo._get_connection()
         try:
             cursor = conn.cursor()
             cursor.execute("SELECT metric_id, loinc_code, loinc_version, loinc_component, loinc_property, loinc_system_specimen, loinc_scale_type FROM lab_metrics")
             rows = cursor.fetchall()
-            self.assertEqual(len(rows), 20)
+            self.assertEqual(len(rows), 21)
             for r in rows:
                 self.assertIsNotNone(r["loinc_code"])
                 self.assertNotEqual(r["loinc_code"], "UNASSIGNED")

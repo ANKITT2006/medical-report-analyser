@@ -593,6 +593,7 @@ try:
         activity_recommendations: List[str]
         contraindications_to_avoid: List[str]
         physician_escalations: List[str]
+        kidney_complementary_summary: Optional[Dict[str, Any]] = None
 
         def to_dict(self) -> Dict[str, Any]:
             if hasattr(self, "model_dump"):
@@ -1157,6 +1158,7 @@ except ImportError:
         activity_recommendations: List[str]
         contraindications_to_avoid: List[str]
         physician_escalations: List[str]
+        kidney_complementary_summary: Optional[Dict[str, Any]] = None
 
         def to_dict(self) -> Dict[str, Any]:
             return asdict(self)

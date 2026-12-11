@@ -306,7 +306,8 @@ function mapBackendResponseToClientModel(data) {
             isCritical: isCritical,
             description: f.clinical_note || '',
             category: f.category,
-            clinicalCategory: f.clinical_category || null
+            clinicalCategory: f.clinical_category || null,
+            conversionApplied: f.conversion_applied || null
         };
     });
 
@@ -340,6 +341,7 @@ function mapBackendResponseToClientModel(data) {
         riskText: data.risk_description || data.risk_level,
         riskClass: riskClass,
         narrative: data.clinical_narrative,
+        kidneyComplementarySummary: data.kidney_complementary_summary || null,
         recommendations: {
             diet: data.dietary_recommendations || [],
             activity: data.activity_recommendations || [],
@@ -550,7 +552,18 @@ function renderAnalysisResults(analysis) {
     riskBadge.className = `risk-badge ${analysis.riskClass}`;
     riskBadge.innerHTML = `<i class="fa-solid ${analysis.criticalCount > 0 ? 'fa-triangle-exclamation' : 'fa-circle-check'}"></i> ${analysis.riskText}`;
 
-    document.getElementById('res-narrative-summary').textContent = analysis.narrative;
+    const narrativeEl = document.getElementById('res-narrative-summary');
+    narrativeEl.textContent = analysis.narrative;
+    if (analysis.kidneyComplementarySummary) {
+        const ks = analysis.kidneyComplementarySummary;
+        const summaryNote = document.createElement('div');
+        summaryNote.className = 'badge badge-neutral';
+        summaryNote.style.display = 'block';
+        summaryNote.style.marginTop = '0.6rem';
+        summaryNote.style.whiteSpace = 'normal';
+        summaryNote.textContent = `eGFR Category: ${ks.egfr_category} | Albuminuria Category: ${ks.uacr_category} — ${ks.note}`;
+        narrativeEl.appendChild(summaryNote);
+    }
     document.getElementById('res-timestamp').innerHTML = `<i class="fa-regular fa-clock"></i> ${new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`;
 
     document.getElementById('count-all').textContent = analysis.totalCount;
@@ -606,12 +619,12 @@ function renderBiomarkersTable(markers, filter) {
         const tr = document.createElement('tr');
         tr.innerHTML = `
             <td class="marker-name-cell">
-                <strong>${escapeHtml(m.name)}</strong>${m.clinicalCategory ? ` <span class="badge badge-neutral">${escapeHtml(/^G[1-5]/.test(m.clinicalCategory) ? `KDIGO Category: ${m.clinicalCategory}` : m.clinicalCategory)}</span>` : ''}
+                <strong>${escapeHtml(m.name)}</strong>${m.clinicalCategory ? ` <span class="badge badge-neutral">${escapeHtml(/^(G[1-5]|A[1-3])$/.test(m.clinicalCategory) ? `KDIGO Category: ${m.clinicalCategory}` : m.clinicalCategory)}</span>` : ''}
                 <span class="marker-desc-sub">${escapeHtml(m.description)}</span>
             </td>
             <td class="marker-value-cell">
                 <span class="${m.isCritical ? 'text-danger' : (m.isAbnormal ? 'text-warning' : 'text-normal')}">${m.value}</span>
-                <small class="text-muted">${escapeHtml(m.unit)}</small>
+                <small class="text-muted">${escapeHtml(m.unit)}</small>${(m.conversionApplied && m.conversionApplied.original_unit) ? `<br><small class="text-muted">(Reported: ${escapeHtml(String(m.conversionApplied.original_value ?? ''))} ${escapeHtml(m.conversionApplied.original_unit)})</small>` : ''}
             </td>
             <td>
                 <span class="text-muted" style="font-size: 0.82rem;">${escapeHtml(m.rangeText)}</span>

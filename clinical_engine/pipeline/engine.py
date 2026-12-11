@@ -163,6 +163,10 @@ class DiagnosticEngine:
                     return self._evaluate_ferritin_who_2020(
                         raw_label, detected_val, raw_unit, patient
                     )
+                if resolved_id == "uacr":
+                    return self._evaluate_uacr_kdigo_category(
+                        raw_label, detected_val, raw_unit, patient
+                    )
 
             return ClinicalFinding(
                 metric_id=raw_label.lower().replace(" ", "_"),
@@ -1201,6 +1205,100 @@ class DiagnosticEngine:
 
         return patient, None, None
 
+    def _evaluate_uacr_kdigo_category(
+        self,
+        raw_label: str,
+        detected_val: Optional[float],
+        raw_unit: Optional[str],
+        patient: PatientContext,
+    ) -> ClinicalFinding:
+        """
+        Evaluates Urine Albumin-to-Creatinine Ratio (uACR, LOINC 14959-1) using KDIGO 2024
+        A1-A3 albuminuria categories for supported non-pregnant adults (18-120 years).
+        """
+        ctx_halt = self._validate_adult_non_pregnant_context(
+            "uacr", raw_label, detected_val, raw_unit, patient, category="KFT"
+        )
+        if ctx_halt is not None:
+            return ctx_halt
+
+        eval_value, conv_info, err_finding = self._harmonize_marker_value(
+            "uacr", "mg/g", raw_label, detected_val, raw_unit, category="KFT"
+        )
+        if err_finding is not None:
+            return err_finding
+
+        if eval_value < 30.0:
+            a_code = "A1"
+            status = MetricStatus.NORMAL
+            severity = SeverityLevel.OPTIMAL
+            is_abnormal = False
+            ref_text = "KDIGO A1: Normal to Mildly Increased (< 30 mg/g)"
+        elif eval_value <= 300.0:
+            a_code = "A2"
+            status = MetricStatus.ELEVATED
+            severity = SeverityLevel.MILD_HIGH
+            is_abnormal = True
+            ref_text = "KDIGO A2: Moderately Increased (30-300 mg/g)"
+        else:
+            a_code = "A3"
+            status = MetricStatus.ELEVATED
+            severity = SeverityLevel.MILD_HIGH
+            is_abnormal = True
+            ref_text = "KDIGO A3: Severely Increased (> 300 mg/g)"
+
+        chronicity_note = (
+            "A single uACR measurement cannot establish or exclude Chronic Kidney Disease (CKD); "
+            "persistence for >= 3 months and complementary eGFR evaluation are required. "
+            "Not an autonomous medical diagnosis."
+        )
+        if a_code == "A1":
+            note = (
+                f"KDIGO Albuminuria Category A1 (< 30 mg/g, normal to mildly increased). "
+                f"Does not prove kidney disease is absent. {chronicity_note}"
+            )
+        else:
+            note = (
+                f"KDIGO Albuminuria Category {a_code} ({'30-300 mg/g, moderately increased' if a_code == 'A2' else '> 300 mg/g, severely increased'}). "
+                f"Does not establish a standalone CKD diagnosis. {chronicity_note}"
+            )
+
+        alerts: List[str] = []
+        if hasattr(self.repository, "get_diagnostic_thresholds"):
+            th_res = DeterministicClinicalSelector.select_applicable_thresholds(
+                self.repository.get_diagnostic_thresholds("uacr"), patient
+            )
+            if th_res.status == ThresholdApplicabilityStatus.APPLICABLE:
+                for dt in th_res.applicable_thresholds:
+                    if dt.comparison_operator == ">=" and eval_value >= dt.cutoff_value:
+                        tf = f" ({dt.confirmation_timeframe})" if dt.confirmation_timeframe else ""
+                        rep = f" (Requires repeat confirmation{tf})" if dt.requires_repeat_confirmation else ""
+                        alerts.append(
+                            f"CLINICAL DECISION SUPPORT ALERT: Meets guideline threshold for "
+                            f"{dt.condition_name} ({dt.comparison_operator} {dt.cutoff_value} {dt.unit})"
+                            f"{rep}. Clinical evaluation required; not an autonomous diagnosis."
+                        )
+
+        gauge_pos = self.calculate_gauge_percent(eval_value, 0.0, 30.0, crit_low=0.0, crit_high=300.0)
+        return ClinicalFinding(
+            metric_id="uacr",
+            biomarker_name=raw_label,
+            category="KFT",
+            detected_value=eval_value,
+            unit="mg/g",
+            reference_range_text=ref_text,
+            status=status,
+            severity=severity,
+            gauge_percent=gauge_pos,
+            is_abnormal=is_abnormal,
+            is_critical=False,
+            clinical_note=note,
+            associated_protocol_ids=[],
+            diagnostic_alerts=alerts,
+            conversion_applied=conv_info,
+            clinical_category=a_code,
+        )
+
     def analyze_report(
         self,
         report_text: str,
@@ -1557,6 +1655,38 @@ class DiagnosticEngine:
                 f"Review prioritized lifestyle guidelines and consult your healthcare provider."
             )
 
+        egfr_finding = next(
+            (
+                f for f in findings
+                if f.metric_id == "egfr"
+                and f.status not in (MetricStatus.INCONCLUSIVE, MetricStatus.UNKNOWN)
+                and f.clinical_category in ("G1", "G2", "G3a", "G3b", "G4", "G5")
+            ),
+            None,
+        )
+        uacr_finding = next(
+            (
+                f for f in findings
+                if f.metric_id == "uacr"
+                and f.status not in (MetricStatus.INCONCLUSIVE, MetricStatus.UNKNOWN)
+                and f.clinical_category in ("A1", "A2", "A3")
+            ),
+            None,
+        )
+        kidney_summary: Optional[Dict[str, Any]] = None
+        if egfr_finding is not None and uacr_finding is not None:
+            kidney_summary = {
+                "egfr_category": egfr_finding.clinical_category,
+                "uacr_category": uacr_finding.clinical_category,
+                "note": (
+                    f"Complementary kidney assessment: eGFR category {egfr_finding.clinical_category} "
+                    f"and albuminuria category {uacr_finding.clinical_category} provide complementary "
+                    f"information about kidney filtration and albuminuria. One-time eGFR and uACR "
+                    f"results do not establish Chronic Kidney Disease (CKD); persistence for "
+                    f">= 3 months is required."
+                ),
+            }
+
         return AnalysisReport(
             status="success",
             health_score=score,
@@ -1573,5 +1703,6 @@ class DiagnosticEngine:
             dietary_recommendations=dietary,
             activity_recommendations=activity,
             contraindications_to_avoid=avoid,
-            physician_escalations=escalations
+            physician_escalations=escalations,
+            kidney_complementary_summary=kidney_summary,
         )

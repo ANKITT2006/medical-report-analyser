@@ -520,6 +520,114 @@
         "verification_status": "VERIFIED_DOCUMENTED_SOURCE",
         "clinical_notes": "Asymptomatic hyperuricemia is NOT treated with urate-lowering pharmacotherapy per ACR guidelines; clinical gout diagnosis requires inflammatory arthritis or tophi."
       }
+    },
+    {
+      "metric_id": "uacr",
+      "canonical_name": "Urine Albumin-to-Creatinine Ratio (uACR)",
+      "loinc_code": "14959-1",
+      "loinc_verification_status": "VERIFIED_REGISTRY",
+      "loinc_details": {
+        "loinc_version": "2.83 (August 2026)",
+        "component": "Albumin/Creatinine",
+        "property": "Mass ratio (MRto)",
+        "system_specimen": "Urine (Urine)",
+        "scale_type": "Quantitative (Qn)",
+        "method_type": "Spot urine ratio (albumin mass / creatinine mass)"
+      },
+      "aliases": [
+        "uacr",
+        "urine acr",
+        "acr",
+        "albumin/creatinine ratio",
+        "albumin to creatinine ratio",
+        "urine albumin-to-creatinine ratio",
+        "urine albumin to creatinine ratio",
+        "microalbumin/creatinine ratio",
+        "microalbumin to creatinine ratio",
+        "urine albumin/creatinine"
+      ],
+      "description": "Ratio of urine albumin mass to urine creatinine mass on a spot urine sample, used to classify albuminuria (KDIGO A1-A3) independently of urine dilution.",
+      "standard_unit": "mg/g",
+      "supported_alternative_units": [
+        {
+          "unit": "mg/mmol",
+          "conversion_factor_to_standard": 8.84,
+          "conversion_formula": "mg/g = mg/mmol * 8.84 (creatinine molar mass 113.12 g/mol; 1 g creatinine = 8.84 mmol)"
+        }
+      ],
+      "fasting_requirements": {
+        "is_required": false,
+        "recommended_hours": null,
+        "details": "Fasting not required; first-morning void is preferred by KDIGO 2024 to minimize orthostatic variation."
+      },
+      "measurement_context": {
+        "measurement_type": "RATIO_MEASUREMENT",
+        "methodology": "Quantitative urine albumin immunoassay divided by urine creatinine assay",
+        "longitudinal_requirements": "KDIGO 2024 requires persistence of albuminuria (>= 30 mg/g) for >= 3 months to confirm Chronic Kidney Disease (CKD). Transient elevations occur with exercise, fever, urinary tract infection, hyperglycemia, and menstruation.",
+        "clinical_limitations": "Urine albumin concentration alone (e.g., mg/L) is NOT uACR and cannot be mapped to A1-A3 without concurrent urine creatinine. Licensed under KDIGO 2024 CC BY-NC-ND 4.0 (local educational/prototype use only)."
+      },
+      "data_concepts": {
+        "laboratory_reference_intervals": [],
+        "clinical_diagnostic_thresholds": [
+          {
+            "condition_name": "Persistent Albuminuria / Kidney Damage Marker (KDIGO 2024)",
+            "clinical_criteria": "uACR >= 30 mg/g present for >= 3 months represents a KDIGO marker of kidney damage (A2/A3). A single elevated uACR does NOT establish a standalone CKD diagnosis.",
+            "cutoff_value": 30.0,
+            "comparison_operator": ">=",
+            "unit": "mg/g",
+            "requires_repeat_confirmation": true,
+            "confirmation_timeframe": ">= 3 months",
+            "source_guideline": "KDIGO 2024 Clinical Practice Guideline for the Evaluation and Management of Chronic Kidney Disease (CC BY-NC-ND 4.0)",
+            "verification_status": "VERIFIED",
+            "gender": "all",
+            "age_min_years": 18.0,
+            "age_max_years": 120.0,
+            "pregnancy_status": "NOT_PREGNANT"
+          }
+        ],
+        "critical_laboratory_limits": [],
+        "treatment_targets": [],
+        "risk_classification_thresholds": [
+          {
+            "tier_name": "A1 (Normal to mildly increased)",
+            "tier_description": "uACR < 30 mg/g (KDIGO approximate SI: < 3 mg/mmol). Does not prove kidney disease is absent.",
+            "lower_bound": 0.0,
+            "upper_bound": 29.9999,
+            "unit": "mg/g",
+            "clinical_significance": "Normal to mildly increased albuminuria",
+            "source_classification": "KDIGO CKD Staging",
+            "verification_status": "VERIFIED"
+          },
+          {
+            "tier_name": "A2 (Moderately increased)",
+            "tier_description": "uACR 30 to 300 mg/g (KDIGO approximate SI: 3-30 mg/mmol). Requires >= 3 months persistence and eGFR evaluation.",
+            "lower_bound": 30.0,
+            "upper_bound": 300.0,
+            "unit": "mg/g",
+            "clinical_significance": "Moderately increased albuminuria",
+            "source_classification": "KDIGO CKD Staging",
+            "verification_status": "VERIFIED"
+          },
+          {
+            "tier_name": "A3 (Severely increased)",
+            "tier_description": "uACR > 300 mg/g (KDIGO approximate SI: > 30 mg/mmol). Requires >= 3 months persistence and eGFR evaluation.",
+            "lower_bound": 300.0,
+            "upper_bound": null,
+            "unit": "mg/g",
+            "clinical_significance": "Severely increased albuminuria",
+            "source_classification": "KDIGO CKD Staging",
+            "verification_status": "VERIFIED"
+          }
+        ]
+      },
+      "provenance": {
+        "primary_source_organization": "Kidney Disease: Improving Global Outcomes (KDIGO)",
+        "primary_document_title": "KDIGO 2024 Clinical Practice Guideline for the Evaluation and Management of Chronic Kidney Disease",
+        "publication_year": 2024,
+        "source_url": "https://kdigo.org/guidelines/ckd-evaluation-and-management/",
+        "verification_status": "VERIFIED_DOCUMENTED_SOURCE",
+        "clinical_notes": "Primary LOINC 14959-1 (Albumin/Creatinine [Mass Ratio] in Urine; alternative LOINC 9318-7). Licensed under CC BY-NC-ND 4.0 (copyright KDIGO / Elsevier / ISN); restricted to local educational/prototype use without written KDIGO permission."
+      }
     }
   ]
 }

@@ -56,7 +56,7 @@ class TestPhase422ClinicalExpansion(unittest.TestCase):
 
     def test_01_all_27_metrics_registered_including_lft_and_thyroid(self):
         metrics = {m.metric_id: m for m in self.repo.list_all_metrics()}
-        self.assertEqual(len(metrics), 30)
+        self.assertEqual(len(metrics), 31)
         expected = {
             "alt_sgpt": ("LFT", "1742-6", "U/L"),
             "ast_sgot": ("LFT", "1920-8", "U/L"),
@@ -280,7 +280,7 @@ class TestPhase422ClinicalExpansion(unittest.TestCase):
             conn.close()
 
             self.assertEqual(counts_1, counts_2)
-            self.assertEqual(counts_2["lab_metrics"], 30)
+            self.assertEqual(counts_2["lab_metrics"], 31)
             self.assertEqual(counts_2["metric_reference_intervals"], 33)
             self.assertEqual(integrity, "ok")
 

@@ -61,13 +61,14 @@
       {
         "panel_id": "KFT",
         "panel_name": "Kidney Function Test (Renal Panel)",
-        "total_biomarkers": 5,
+        "total_biomarkers": 6,
         "biomarker_ids": [
           "creatinine",
           "urea",
           "bun",
           "egfr",
-          "uric_acid"
+          "uric_acid",
+          "uacr"
         ],
         "reference_file": "datasets/reference_data/kft_reference.json"
       },
@@ -121,8 +122,8 @@
       "Massachusetts General Hospital (MGH) Laboratory Handbook Critical Panic Alert Policies",
       "World Health Organization (WHO) Guideline on Use of Ferritin Concentrations to Assess Iron Status in Individuals and Populations (2020, ISBN 978-92-4-000012-4)"
     ],
-    "total_biomarkers_cataloged": 30,
-    "verified_loinc_codes_count": 30,
+    "total_biomarkers_cataloged": 31,
+    "verified_loinc_codes_count": 31,
     "pending_verification_count": 0,
     "unresolved_citations": [
       {
@@ -159,6 +160,13 @@
         "redistribution_permitted": true,
         "written_permission_required": false,
         "notes": "Licensed under CC BY-NC-SA 3.0 IGO. Non-commercial redistribution and adapted datasets permitted with WHO attribution and ShareAlike (CC BY-NC-SA 3.0 IGO); commercial use requires written WHO permission."
+      },
+      {
+        "source": "Kidney Disease: Improving Global Outcomes (KDIGO) 2024 CKD Guideline",
+        "license_status": "CC_BY_NC_ND_4_0",
+        "redistribution_permitted": false,
+        "written_permission_required": true,
+        "notes": "Licensed under CC BY-NC-ND 4.0 (KDIGO / Elsevier / ISN). Verbatim non-commercial sharing allowed with attribution; derivative software rules/datasets and commercial use require written permission from KDIGO (KDIGOCommunications@kdigo.org)."
       }
     ]
   }
