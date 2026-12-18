@@ -658,6 +658,15 @@ class SQLClinicalRepository(ClinicalRepository):
         if not test_name_or_code or not str(test_name_or_code).strip():
             return None
         cleaned = str(test_name_or_code).strip().lower()
+        if "14959-1" in cleaned and (
+            "detection limit <= 20 mg/l" not in cleaned and "detection limit <=20 mg/l" not in cleaned
+        ):
+            return None
+        if (
+            ("14959-1" in cleaned and ("detection limit <= 20 mg/l" in cleaned or "detection limit <=20 mg/l" in cleaned))
+            or "microalbumin/creatinine [mass ratio] in urine by detection limit <= 20 mg/l" in cleaned
+        ):
+            return "uacr"
         conn = self._get_connection()
         try:
             cursor = conn.cursor()

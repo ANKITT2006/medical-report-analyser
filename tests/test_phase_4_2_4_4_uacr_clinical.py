@@ -44,7 +44,7 @@ def _post_analyze(payload: dict):
 
 
 class TestPhase4244UacrClinicalImplementation(unittest.TestCase):
-    """Comprehensive tests for uACR (LOINC 14959-1), mg/g & mg/mmol normalization, KDIGO A1-A3, and eGFR integration."""
+    """Comprehensive tests for uACR (canonical generic LOINC 9318-7), method-specific 14959-1, native-unit KDIGO A1-A3, and eGFR integration."""
 
     @classmethod
     def setUpClass(cls):
@@ -56,8 +56,31 @@ class TestPhase4244UacrClinicalImplementation(unittest.TestCase):
     def test_01_biomarker_identification_loinc_and_urine_albumin_exclusion(self):
         metrics = {m.metric_id: m for m in self.repo.list_all_metrics()}
         self.assertIn("uacr", metrics)
-        self.assertEqual(metrics["uacr"].loinc_code, "14959-1")
+        self.assertEqual(metrics["uacr"].loinc_code, "9318-7")
         self.assertEqual(metrics["uacr"].unit, "mg/g")
+
+        # Generic 9318-7 resolves to uacr
+        bio_9318, st_9318, err_9318 = self.resolver.resolve("9318-7")
+        self.assertEqual(st_9318, BiomarkerResolutionStatus.RESOLVED, err_9318)
+        self.assertEqual(bio_9318["metric_id"], "uacr")
+        self.assertEqual(bio_9318["loinc_code"], "9318-7")
+
+        # Bare 14959-1 without method qualifier must NOT silently map to generic 9318-7
+        bio_bare_14959, st_bare_14959, msg_bare = self.resolver.resolve("14959-1")
+        self.assertIsNone(bio_bare_14959)
+        self.assertEqual(st_bare_14959, BiomarkerResolutionStatus.UNKNOWN)
+        self.assertIn("Detection limit <= 20 mg/L", msg_bare)
+
+        # Method-specific 14959-1 WITH its qualifier retained resolves and preserves 14959-1 + qualifier
+        for qualified_14959 in (
+            "14959-1 (Detection limit <= 20 mg/L)",
+            "Microalbumin/Creatinine [Mass Ratio] in Urine by Detection limit <= 20 mg/L",
+        ):
+            bio_q, st_q, err_q = self.resolver.resolve(qualified_14959)
+            self.assertEqual(st_q, BiomarkerResolutionStatus.RESOLVED, err_q)
+            self.assertEqual(bio_q["metric_id"], "uacr")
+            self.assertEqual(bio_q["loinc_code"], "14959-1")
+            self.assertEqual(bio_q["method_qualifier"], "Detection limit <= 20 mg/L")
 
         for alias in (
             "uACR",
@@ -126,6 +149,7 @@ class TestPhase4244UacrClinicalImplementation(unittest.TestCase):
     def test_03_kdigo_a1_a2_a3_exact_boundaries_in_both_units(self):
         patient = PatientContext(age_years=55, biological_sex="female", is_pregnant=False)
         cases = [
+            # Native mg/g boundaries: <30 A1, 30-300 A2, >300 A3
             (0.0, "mg/g", "A1", MetricStatus.NORMAL, False),
             (29.99, "mg/g", "A1", MetricStatus.NORMAL, False),
             (30.0, "mg/g", "A2", MetricStatus.ELEVATED, True),
@@ -133,16 +157,27 @@ class TestPhase4244UacrClinicalImplementation(unittest.TestCase):
             (299.99, "mg/g", "A2", MetricStatus.ELEVATED, True),
             (300.0, "mg/g", "A2", MetricStatus.ELEVATED, True),
             (300.01, "mg/g", "A3", MetricStatus.ELEVATED, True),
-            # Converted mg/mmol cases (* 8.84)
-            (3.0, "mg/mmol", "A1", MetricStatus.NORMAL, False),   # 26.52 mg/g -> A1
-            (3.4, "mg/mmol", "A2", MetricStatus.ELEVATED, True),  # 30.056 mg/g -> A2
-            (34.0, "mg/mmol", "A3", MetricStatus.ELEVATED, True), # 300.56 mg/g -> A3
+            # Native mg/mmol boundaries: <3 A1, 3-30 A2, >30 A3 (NOT evaluated via converted mg/g!)
+            (0.0, "mg/mmol", "A1", MetricStatus.NORMAL, False),
+            (2.99, "mg/mmol", "A1", MetricStatus.NORMAL, False),
+            (3.0, "mg/mmol", "A2", MetricStatus.ELEVATED, True),   # 3.0 * 8.84 = 26.52 mg/g, MUST be A2 natively
+            (3.01, "mg/mmol", "A2", MetricStatus.ELEVATED, True),
+            (29.99, "mg/mmol", "A2", MetricStatus.ELEVATED, True),
+            (30.0, "mg/mmol", "A2", MetricStatus.ELEVATED, True),
+            (30.01, "mg/mmol", "A3", MetricStatus.ELEVATED, True), # 30.01 * 8.84 = 265.29 mg/g, MUST be A3 natively
         ]
         for val, unit, exp_cat, exp_status, exp_abn in cases:
             f = self.engine.evaluate_observation("uACR", val, unit, patient)
             self.assertEqual(f.clinical_category, exp_cat, f"val={val} {unit}")
             self.assertEqual(f.status, exp_status, f"val={val} {unit}")
             self.assertEqual(f.is_abnormal, exp_abn, f"val={val} {unit}")
+            self.assertEqual(f.detected_value, val, f"native value preserved for {val} {unit}")
+            self.assertEqual(f.unit, unit, f"native unit preserved for {val} {unit}")
+            if unit == "mg/mmol":
+                self.assertIsNotNone(f.conversion_applied)
+                self.assertEqual(f.conversion_applied["original_unit"], "mg/mmol")
+                self.assertEqual(f.conversion_applied["target_unit"], "mg/g")
+                self.assertAlmostEqual(f.conversion_applied["converted_value"], round(val * 8.84, 4), places=4)
             self.assertIn("3 months", f.clinical_note)
             if exp_cat == "A1":
                 self.assertIn("Does not prove kidney disease is absent", f.clinical_note)
@@ -189,8 +224,8 @@ class TestPhase4244UacrClinicalImplementation(unittest.TestCase):
         self.assertEqual(r4["inconclusive_metrics"], 2)
 
     def test_05_document_upload_frontend_and_database_idempotency(self):
-        # /analyze-document ingestion with mg/mmol conversion + eGFR
-        doc = b"Test Name\tResult\tUnits\tReference Range\neGFR\t68\tmL/min/1.73m\xc2\xb2\t>= 60\nUrine ACR\t4.0\tmg/mmol\t< 3.0\n"
+        # /analyze-document ingestion with native mg/mmol boundary (3.0 mg/mmol -> A2, 30.01 mg/mmol -> A3)
+        doc = b"Test Name\tResult\tUnits\tReference Range\neGFR\t68\tmL/min/1.73m\xc2\xb2\t>= 60\nUrine ACR\t3.0\tmg/mmol\t< 3.0\n"
         code, doc_res = web_app.process_document_upload(
             doc, "renal_uacr.txt", "text/plain", {"gender": "male", "age_years": "65"}
         )
@@ -199,15 +234,31 @@ class TestPhase4244UacrClinicalImplementation(unittest.TestCase):
         self.assertEqual(rep["kidney_complementary_summary"]["egfr_category"], "G2")
         self.assertEqual(rep["kidney_complementary_summary"]["uacr_category"], "A2")
         uacr_f = next(f for f in rep["findings"] if f["metric_id"] == "uacr")
-        self.assertAlmostEqual(uacr_f["detected_value"], 4.0 * 8.84, places=3)
+        self.assertEqual(uacr_f["detected_value"], 3.0)
+        self.assertEqual(uacr_f["unit"], "mg/mmol")
         self.assertEqual(uacr_f["conversion_applied"]["original_unit"], "mg/mmol")
+        self.assertAlmostEqual(uacr_f["conversion_applied"]["converted_value"], round(3.0 * 8.84, 4), places=4)
+
+        # Verify /analyze and /analyze-document agree on 30.01 mg/mmol -> A3
+        c_an, r_an = _post_analyze({"query": "uACR: 30.01 mg/mmol", "gender": "male", "age_years": 65})
+        self.assertEqual(c_an, 200)
+        self.assertEqual(r_an["findings"][0]["clinical_category"], "A3")
+        self.assertEqual(r_an["findings"][0]["unit"], "mg/mmol")
+        doc_a3 = b"Test Name\tResult\tUnits\tReference Range\nUrine ACR\t30.01\tmg/mmol\t< 3.0\n"
+        c_doc3, r_doc3 = web_app.process_document_upload(
+            doc_a3, "renal_uacr_a3.txt", "text/plain", {"gender": "male", "age_years": "65"}
+        )
+        self.assertEqual(c_doc3, 200)
+        self.assertEqual(r_doc3["clinical_report"]["findings"][0]["clinical_category"], "A3")
+        self.assertEqual(r_doc3["clinical_report"]["findings"][0]["unit"], "mg/mmol")
 
         # Frontend renders uACR category, original unit, and kidneyComplementarySummary
         with open(os.path.join(PROJECT_ROOT, "website", "script.js"), "r", encoding="utf-8") as f:
             js_src = f.read()
         self.assertIn("kidneyComplementarySummary", js_src)
         self.assertIn("conversionApplied.original_unit", js_src)
-        self.assertIn("Albumin Category", js_src) if False else self.assertIn("Albuminuria Category", js_src)
+        self.assertIn("Approx. converted:", js_src)
+        self.assertIn("Albuminuria Category", js_src)
 
         # Repeated seeding idempotency & SQLite integrity on temp DB
         with tempfile.TemporaryDirectory() as tmpdir:

@@ -81,10 +81,41 @@ class CanonicalBiomarkerResolver:
         if not normalized_query:
             return None, BiomarkerResolutionStatus.UNKNOWN, "Biomarker label contains no searchable characters."
 
+        # Explicit LOINC method-qualifier guard for uACR (LOINC 9318-7 vs method-specific 14959-1):
+        # 14959-1 ('Microalbumin/Creatinine [Mass Ratio] in Urine by Detection limit <= 20 mg/L')
+        # must NOT be silently conflated with generic 9318-7 unless its method qualifier is retained.
+        has_14959 = "14959-1" in normalized_query
+        has_14959_qualifier = (
+            "detection limit <= 20 mg/l" in normalized_query
+            or "detection limit <=20 mg/l" in normalized_query
+            or "microalbumin/creatinine [mass ratio] in urine by detection limit <= 20 mg/l" in normalized_query
+        )
+        if has_14959 and not has_14959_qualifier:
+            return (
+                None,
+                BiomarkerResolutionStatus.UNKNOWN,
+                "LOINC 14959-1 ('Microalbumin/Creatinine [Mass Ratio] in Urine by Detection limit <= 20 mg/L') "
+                "is method-specific and is not silently mapped to generic uACR LOINC 9318-7 without its "
+                "method qualifier ('Detection limit <= 20 mg/L')."
+            )
+
         # Query database directly using connection
         conn = getattr(self.repository, "_get_connection")()
         try:
             cursor = conn.cursor()
+
+            if has_14959_qualifier:
+                cursor.execute("""
+                    SELECT metric_id, canonical_name, standard_unit, loinc_code, category
+                    FROM lab_metrics
+                    WHERE metric_id = 'uacr'
+                """)
+                uacr_rows = [dict(r) for r in cursor.fetchall()]
+                if len(uacr_rows) == 1:
+                    matched = uacr_rows[0]
+                    matched["loinc_code"] = "14959-1"
+                    matched["method_qualifier"] = "Detection limit <= 20 mg/L"
+                    return matched, BiomarkerResolutionStatus.RESOLVED, None
 
             # 1. Check exact match on metric_id, canonical_name, or LOINC code
             cursor.execute("""
@@ -443,6 +474,10 @@ class ObservationNormalizer:
         normalized.canonical_metric_id = bio_dict["metric_id"]
         normalized.canonical_biomarker_name = bio_dict["canonical_name"]
         normalized.loinc_code = bio_dict["loinc_code"]
+        if bio_dict.get("method_qualifier"):
+            normalized.validation_messages.append(
+                f"Method-specific LOINC {bio_dict['loinc_code']} qualifier retained: {bio_dict['method_qualifier']}."
+            )
         standard_unit = bio_dict["standard_unit"]
 
         # 4. Handle Non-Numeric or Inequality-Qualified Results

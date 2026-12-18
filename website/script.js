@@ -624,7 +624,7 @@ function renderBiomarkersTable(markers, filter) {
             </td>
             <td class="marker-value-cell">
                 <span class="${m.isCritical ? 'text-danger' : (m.isAbnormal ? 'text-warning' : 'text-normal')}">${m.value}</span>
-                <small class="text-muted">${escapeHtml(m.unit)}</small>${(m.conversionApplied && m.conversionApplied.original_unit) ? `<br><small class="text-muted">(Reported: ${escapeHtml(String(m.conversionApplied.original_value ?? ''))} ${escapeHtml(m.conversionApplied.original_unit)})</small>` : ''}
+                <small class="text-muted">${escapeHtml(m.unit)}</small>${(m.conversionApplied && m.conversionApplied.original_unit) ? (m.unit === m.conversionApplied.original_unit ? `<br><small class="text-muted">(Approx. converted: ${escapeHtml(String(m.conversionApplied.converted_value ?? ''))} ${escapeHtml(m.conversionApplied.target_unit || '')})</small>` : `<br><small class="text-muted">(Reported: ${escapeHtml(String(m.conversionApplied.original_value ?? ''))} ${escapeHtml(m.conversionApplied.original_unit)})</small>`) : ''}
             </td>
             <td>
                 <span class="text-muted" style="font-size: 0.82rem;">${escapeHtml(m.rangeText)}</span>

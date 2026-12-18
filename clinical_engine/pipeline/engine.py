@@ -1213,8 +1213,9 @@ class DiagnosticEngine:
         patient: PatientContext,
     ) -> ClinicalFinding:
         """
-        Evaluates Urine Albumin-to-Creatinine Ratio (uACR, LOINC 14959-1) using KDIGO 2024
-        A1-A3 albuminuria categories for supported non-pregnant adults (18-120 years).
+        Evaluates Urine Albumin-to-Creatinine Ratio (uACR, canonical generic LOINC 9318-7)
+        using KDIGO 2024 A1-A3 albuminuria categories in native units (mg/g or mg/mmol)
+        for supported non-pregnant adults (18-120 years).
         """
         ctx_halt = self._validate_adult_non_pregnant_context(
             "uacr", raw_label, detected_val, raw_unit, patient, category="KFT"
@@ -1222,70 +1223,160 @@ class DiagnosticEngine:
         if ctx_halt is not None:
             return ctx_halt
 
-        eval_value, conv_info, err_finding = self._harmonize_marker_value(
-            "uacr", "mg/g", raw_label, detected_val, raw_unit, category="KFT"
-        )
-        if err_finding is not None:
-            return err_finding
+        if detected_val is None or math.isnan(detected_val) or detected_val < 0:
+            return ClinicalFinding(
+                metric_id="uacr",
+                biomarker_name=raw_label,
+                category="KFT",
+                detected_value=detected_val,
+                unit=raw_unit or "mg/g",
+                reference_range_text="Inconclusive Value",
+                status=MetricStatus.INCONCLUSIVE,
+                severity=SeverityLevel.INCONCLUSIVE,
+                gauge_percent=50,
+                is_abnormal=False,
+                is_critical=False,
+                clinical_note=f"Invalid or non-numeric value for '{raw_label}'.",
+            )
+        if not raw_unit or not str(raw_unit).strip():
+            return ClinicalFinding(
+                metric_id="uacr",
+                biomarker_name=raw_label,
+                category="KFT",
+                detected_value=detected_val,
+                unit="N/A",
+                reference_range_text="Missing Unit",
+                status=MetricStatus.INCONCLUSIVE,
+                severity=SeverityLevel.INCONCLUSIVE,
+                gauge_percent=50,
+                is_abnormal=False,
+                is_critical=False,
+                clinical_note=f"Missing unit for '{raw_label}'. Supported units are 'mg/g' and 'mg/mmol'.",
+            )
 
-        if eval_value < 30.0:
-            a_code = "A1"
-            status = MetricStatus.NORMAL
-            severity = SeverityLevel.OPTIMAL
-            is_abnormal = False
-            ref_text = "KDIGO A1: Normal to Mildly Increased (< 30 mg/g)"
-        elif eval_value <= 300.0:
-            a_code = "A2"
-            status = MetricStatus.ELEVATED
-            severity = SeverityLevel.MILD_HIGH
-            is_abnormal = True
-            ref_text = "KDIGO A2: Moderately Increased (30-300 mg/g)"
+        from clinical_engine.pipeline.normalizer import UnitLexicalNormalizer
+        norm_unit, _ = UnitLexicalNormalizer.normalize_unit(raw_unit)
+        effective_unit = norm_unit if norm_unit is not None else raw_unit.strip()
+
+        if effective_unit not in ("mg/g", "mg/mmol"):
+            return ClinicalFinding(
+                metric_id="uacr",
+                biomarker_name=raw_label,
+                category="KFT",
+                detected_value=detected_val,
+                unit=raw_unit,
+                reference_range_text="Unsupported Unit",
+                status=MetricStatus.INCONCLUSIVE,
+                severity=SeverityLevel.INCONCLUSIVE,
+                gauge_percent=50,
+                is_abnormal=False,
+                is_critical=False,
+                clinical_note=(
+                    f"Unsupported unit '{raw_unit}'. Supported uACR units are 'mg/g' and 'mg/mmol'. "
+                    "Urine albumin concentration alone (e.g., mg/L) cannot be evaluated as uACR."
+                ),
+            )
+
+        conv_info: Optional[Dict[str, Any]] = None
+        if effective_unit == "mg/g":
+            if detected_val < 30.0:
+                a_code = "A1"
+                status = MetricStatus.NORMAL
+                severity = SeverityLevel.OPTIMAL
+                is_abnormal = False
+                ref_text = "KDIGO A1: Normal to Mildly Increased (< 30 mg/g; approx. < 3 mg/mmol)"
+            elif detected_val <= 300.0:
+                a_code = "A2"
+                status = MetricStatus.ELEVATED
+                severity = SeverityLevel.MILD_HIGH
+                is_abnormal = True
+                ref_text = "KDIGO A2: Moderately Increased (30-300 mg/g; approx. 3-30 mg/mmol)"
+            else:
+                a_code = "A3"
+                status = MetricStatus.ELEVATED
+                severity = SeverityLevel.MILD_HIGH
+                is_abnormal = True
+                ref_text = "KDIGO A3: Severely Increased (> 300 mg/g; approx. > 30 mg/mmol)"
+            gauge_pos = self.calculate_gauge_percent(detected_val, 0.0, 30.0, crit_low=0.0, crit_high=300.0)
+            native_desc = (
+                "< 30 mg/g, normal to mildly increased"
+                if a_code == "A1"
+                else ("30-300 mg/g, moderately increased" if a_code == "A2" else "> 300 mg/g, severely increased")
+            )
         else:
-            a_code = "A3"
-            status = MetricStatus.ELEVATED
-            severity = SeverityLevel.MILD_HIGH
-            is_abnormal = True
-            ref_text = "KDIGO A3: Severely Increased (> 300 mg/g)"
+            # Native mg/mmol KDIGO 2024 boundaries (approximate equivalents to mg/g; evaluated natively)
+            if detected_val < 3.0:
+                a_code = "A1"
+                status = MetricStatus.NORMAL
+                severity = SeverityLevel.OPTIMAL
+                is_abnormal = False
+                ref_text = "KDIGO A1: Normal to Mildly Increased (< 3 mg/mmol; approx. < 30 mg/g)"
+            elif detected_val <= 30.0:
+                a_code = "A2"
+                status = MetricStatus.ELEVATED
+                severity = SeverityLevel.MILD_HIGH
+                is_abnormal = True
+                ref_text = "KDIGO A2: Moderately Increased (3-30 mg/mmol; approx. 30-300 mg/g)"
+            else:
+                a_code = "A3"
+                status = MetricStatus.ELEVATED
+                severity = SeverityLevel.MILD_HIGH
+                is_abnormal = True
+                ref_text = "KDIGO A3: Severely Increased (> 30 mg/mmol; approx. > 300 mg/g)"
+            gauge_pos = self.calculate_gauge_percent(detected_val, 0.0, 3.0, crit_low=0.0, crit_high=30.0)
+            conv_info = {
+                "original_value": detected_val,
+                "original_unit": "mg/mmol",
+                "converted_value": round(detected_val * 8.84, 4),
+                "target_unit": "mg/g",
+                "conversion_factor": 8.84,
+                "approximate": True,
+                "native_evaluation_unit": "mg/mmol",
+            }
+            native_desc = (
+                "< 3 mg/mmol, normal to mildly increased"
+                if a_code == "A1"
+                else ("3-30 mg/mmol, moderately increased" if a_code == "A2" else "> 30 mg/mmol, severely increased")
+            )
 
         chronicity_note = (
             "A single uACR measurement cannot establish or exclude Chronic Kidney Disease (CKD); "
             "persistence for >= 3 months and complementary eGFR evaluation are required. "
+            "KDIGO mg/g and mg/mmol boundaries are approximate equivalents. "
             "Not an autonomous medical diagnosis."
         )
         if a_code == "A1":
             note = (
-                f"KDIGO Albuminuria Category A1 (< 30 mg/g, normal to mildly increased). "
+                f"KDIGO Albuminuria Category A1 ({native_desc}). "
                 f"Does not prove kidney disease is absent. {chronicity_note}"
             )
         else:
             note = (
-                f"KDIGO Albuminuria Category {a_code} ({'30-300 mg/g, moderately increased' if a_code == 'A2' else '> 300 mg/g, severely increased'}). "
+                f"KDIGO Albuminuria Category {a_code} ({native_desc}). "
                 f"Does not establish a standalone CKD diagnosis. {chronicity_note}"
             )
 
         alerts: List[str] = []
-        if hasattr(self.repository, "get_diagnostic_thresholds"):
+        if a_code in ("A2", "A3") and hasattr(self.repository, "get_diagnostic_thresholds"):
             th_res = DeterministicClinicalSelector.select_applicable_thresholds(
                 self.repository.get_diagnostic_thresholds("uacr"), patient
             )
             if th_res.status == ThresholdApplicabilityStatus.APPLICABLE:
                 for dt in th_res.applicable_thresholds:
-                    if dt.comparison_operator == ">=" and eval_value >= dt.cutoff_value:
-                        tf = f" ({dt.confirmation_timeframe})" if dt.confirmation_timeframe else ""
-                        rep = f" (Requires repeat confirmation{tf})" if dt.requires_repeat_confirmation else ""
-                        alerts.append(
-                            f"CLINICAL DECISION SUPPORT ALERT: Meets guideline threshold for "
-                            f"{dt.condition_name} ({dt.comparison_operator} {dt.cutoff_value} {dt.unit})"
-                            f"{rep}. Clinical evaluation required; not an autonomous diagnosis."
-                        )
+                    tf = f" ({dt.confirmation_timeframe})" if dt.confirmation_timeframe else ""
+                    rep = f" (Requires repeat confirmation{tf})" if dt.requires_repeat_confirmation else ""
+                    alerts.append(
+                        f"CLINICAL DECISION SUPPORT ALERT: Meets guideline threshold for "
+                        f"{dt.condition_name} (KDIGO {a_code}: >= 30 mg/g or >= 3 mg/mmol)"
+                        f"{rep}. Clinical evaluation required; not an autonomous diagnosis."
+                    )
 
-        gauge_pos = self.calculate_gauge_percent(eval_value, 0.0, 30.0, crit_low=0.0, crit_high=300.0)
         return ClinicalFinding(
             metric_id="uacr",
             biomarker_name=raw_label,
             category="KFT",
-            detected_value=eval_value,
-            unit="mg/g",
+            detected_value=detected_val,
+            unit=effective_unit,
             reference_range_text=ref_text,
             status=status,
             severity=severity,
@@ -1443,10 +1534,16 @@ class DiagnosticEngine:
                 continue
             seen_metrics.add(metric_key)
 
+            eval_val = obs.normalized_value
+            eval_unit = obs.normalized_unit
+            if metric_key == "uacr" and obs.conversion_audit is not None:
+                eval_val = obs.conversion_audit.original_value
+                eval_unit = obs.conversion_audit.original_unit
+
             finding = self.evaluate_observation(
                 raw_label=obs.canonical_metric_id,
-                detected_val=obs.normalized_value,
-                raw_unit=obs.normalized_unit,
+                detected_val=eval_val,
+                raw_unit=eval_unit,
                 patient=patient,
             )
 
