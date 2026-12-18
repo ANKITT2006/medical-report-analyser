@@ -124,6 +124,7 @@
     ],
     "total_biomarkers_cataloged": 31,
     "verified_loinc_codes_count": 31,
+    "verified_loinc_mappings_count": 33,
     "pending_verification_count": 0,
     "unresolved_citations": [
       {

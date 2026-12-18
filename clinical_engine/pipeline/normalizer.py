@@ -7,6 +7,7 @@ Phase 3.3 Implementation:
    and constructs strongly typed NormalizedObservation records preserving full audit provenance.
 """
 
+import json
 import re
 import unicodedata
 from enum import Enum
@@ -81,41 +82,43 @@ class CanonicalBiomarkerResolver:
         if not normalized_query:
             return None, BiomarkerResolutionStatus.UNKNOWN, "Biomarker label contains no searchable characters."
 
-        # Explicit LOINC method-qualifier guard for uACR (LOINC 9318-7 vs method-specific 14959-1):
-        # 14959-1 ('Microalbumin/Creatinine [Mass Ratio] in Urine by Detection limit <= 20 mg/L')
-        # must NOT be silently conflated with generic 9318-7 unless its method qualifier is retained.
-        has_14959 = "14959-1" in normalized_query
-        has_14959_qualifier = (
-            "detection limit <= 20 mg/l" in normalized_query
-            or "detection limit <=20 mg/l" in normalized_query
-            or "microalbumin/creatinine [mass ratio] in urine by detection limit <= 20 mg/l" in normalized_query
-        )
-        if has_14959 and not has_14959_qualifier:
-            return (
-                None,
-                BiomarkerResolutionStatus.UNKNOWN,
-                "LOINC 14959-1 ('Microalbumin/Creatinine [Mass Ratio] in Urine by Detection limit <= 20 mg/L') "
-                "is method-specific and is not silently mapped to generic uACR LOINC 9318-7 without its "
-                "method qualifier ('Detection limit <= 20 mg/L')."
-            )
-
         # Query database directly using connection
         conn = getattr(self.repository, "_get_connection")()
         try:
             cursor = conn.cursor()
 
-            if has_14959_qualifier:
+            # 0. Check multi-LOINC registry (metric_loinc_mappings) for exact LOINC code,
+            # qualified LOINC label (e.g. '14959-1 (Detection limit <= 20 mg/L)'), or long_common_name
+            loinc_match = re.match(r"^(\d{3,5}-\d)(?:\s*\(.*\))?$", normalized_query)
+            if loinc_match:
+                code_only = loinc_match.group(1)
                 cursor.execute("""
-                    SELECT metric_id, canonical_name, standard_unit, loinc_code, category
-                    FROM lab_metrics
-                    WHERE metric_id = 'uacr'
-                """)
-                uacr_rows = [dict(r) for r in cursor.fetchall()]
-                if len(uacr_rows) == 1:
-                    matched = uacr_rows[0]
-                    matched["loinc_code"] = "14959-1"
-                    matched["method_qualifier"] = "Detection limit <= 20 mg/L"
+                    SELECT m.metric_id, m.canonical_name, m.standard_unit,
+                           lm.loinc_code, m.category, lm.method_qualifier,
+                           lm.compatible_units_json, lm.mapping_role
+                    FROM metric_loinc_mappings lm
+                    JOIN lab_metrics m ON lm.metric_id = m.metric_id
+                    WHERE LOWER(lm.loinc_code) = ?
+                """, (code_only,))
+                loinc_rows = [dict(r) for r in cursor.fetchall()]
+                if len(loinc_rows) == 1:
+                    matched = loinc_rows[0]
+                    matched["compatible_units"] = json.loads(matched.pop("compatible_units_json"))
                     return matched, BiomarkerResolutionStatus.RESOLVED, None
+
+            cursor.execute("""
+                SELECT m.metric_id, m.canonical_name, m.standard_unit,
+                       lm.loinc_code, m.category, lm.method_qualifier,
+                       lm.compatible_units_json, lm.mapping_role
+                FROM metric_loinc_mappings lm
+                JOIN lab_metrics m ON lm.metric_id = m.metric_id
+                WHERE LOWER(lm.long_common_name) = ?
+            """, (normalized_query,))
+            lcn_rows = [dict(r) for r in cursor.fetchall()]
+            if len(lcn_rows) == 1:
+                matched = lcn_rows[0]
+                matched["compatible_units"] = json.loads(matched.pop("compatible_units_json"))
+                return matched, BiomarkerResolutionStatus.RESOLVED, None
 
             # 1. Check exact match on metric_id, canonical_name, or LOINC code
             cursor.execute("""
@@ -474,6 +477,7 @@ class ObservationNormalizer:
         normalized.canonical_metric_id = bio_dict["metric_id"]
         normalized.canonical_biomarker_name = bio_dict["canonical_name"]
         normalized.loinc_code = bio_dict["loinc_code"]
+        normalized.loinc_method_qualifier = bio_dict.get("method_qualifier")
         if bio_dict.get("method_qualifier"):
             normalized.validation_messages.append(
                 f"Method-specific LOINC {bio_dict['loinc_code']} qualifier retained: {bio_dict['method_qualifier']}."
@@ -531,6 +535,29 @@ class ObservationNormalizer:
             normalized.validation_messages.append(msg)
             normalized.inconclusive_reason = msg
             return normalized
+
+        # 6b. Enforce LOINC-specific unit compatibility for multi-LOINC metrics (e.g., uACR 9318-7/32294-1/14959-1)
+        compat_units = bio_dict.get("compatible_units")
+        if (
+            compat_units is not None
+            and bio_dict.get("mapping_role") != "PRIMARY_CANONICAL"
+            and norm_incoming_unit not in compat_units
+        ):
+            normalized.ingestion_status = IngestionStatus.UNSUPPORTED_UNIT
+            msg = (
+                f"LOINC {normalized.loinc_code} is incompatible with unit '{raw_obs.raw_unit}' "
+                f"(normalized: '{norm_incoming_unit}'). Compatible unit(s): {', '.join(compat_units)}."
+            )
+            normalized.validation_messages.append(msg)
+            normalized.inconclusive_reason = msg
+            return normalized
+        elif (
+            compat_units is None
+            and normalized.canonical_metric_id == "uacr"
+            and norm_incoming_unit == "mg/mmol"
+        ):
+            # Text alias (e.g., 'Urine ACR') in mg/mmol maps to unit-compatible uACR LOINC 32294-1
+            normalized.loinc_code = "32294-1"
 
         # 7. Check if incoming unit is already the standard unit
         if norm_incoming_unit.strip() == standard_unit.strip():

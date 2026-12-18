@@ -271,6 +271,7 @@ try:
         canonical_metric_id: Optional[str] = None
         canonical_biomarker_name: Optional[str] = None
         loinc_code: Optional[str] = None
+        loinc_method_qualifier: Optional[str] = None
 
         # Normalized Measurements
         normalized_value: Optional[float] = None
@@ -570,6 +571,8 @@ try:
         critical_alert_info: Optional[Dict[str, Any]] = None
         conversion_applied: Optional[Dict[str, Any]] = None
         clinical_category: Optional[str] = None
+        loinc_code: Optional[str] = None
+        loinc_method_qualifier: Optional[str] = None
 
         def to_dict(self) -> Dict[str, Any]:
             if hasattr(self, "model_dump"):
@@ -861,6 +864,7 @@ except ImportError:
         canonical_metric_id: Optional[str] = None
         canonical_biomarker_name: Optional[str] = None
         loinc_code: Optional[str] = None
+        loinc_method_qualifier: Optional[str] = None
 
         # Normalized Measurements
         normalized_value: Optional[float] = None
@@ -1136,6 +1140,8 @@ except ImportError:
         critical_alert_info: Optional[Dict[str, Any]] = None
         conversion_applied: Optional[Dict[str, Any]] = None
         clinical_category: Optional[str] = None
+        loinc_code: Optional[str] = None
+        loinc_method_qualifier: Optional[str] = None
 
         def to_dict(self) -> Dict[str, Any]:
             return asdict(self)

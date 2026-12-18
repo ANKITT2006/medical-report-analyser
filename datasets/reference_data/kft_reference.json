@@ -532,16 +532,34 @@
         "property": "Mass ratio (MRto)",
         "system_specimen": "Urine (Urine)",
         "scale_type": "Quantitative (Qn)",
-        "method_type": "Generic mass ratio (no assay detection-limit method qualifier)",
-        "method_specific_variants": [
-          {
-            "loinc_code": "14959-1",
-            "fully_specified_name": "Microalbumin/Creatinine [Mass Ratio] in Urine by Detection limit <= 20 mg/L",
-            "method_qualifier": "Detection limit <= 20 mg/L",
-            "relationship": "Method-specific variant; preserved only when its Detection limit <= 20 mg/L qualifier is retained and not silently conflated with generic 9318-7."
-          }
-        ]
+        "method_type": "Generic mass ratio (no assay detection-limit method qualifier)"
       },
+      "additional_loinc_mappings": [
+        {
+          "loinc_code": "9318-7",
+          "long_common_name": "Albumin/Creatinine [Mass Ratio] in Urine",
+          "property": "MRto",
+          "method_qualifier": null,
+          "compatible_units": ["mg/g"],
+          "mapping_role": "PRIMARY_GENERIC_MASS_RATIO"
+        },
+        {
+          "loinc_code": "32294-1",
+          "long_common_name": "Albumin/Creatinine [Ratio] in Urine",
+          "property": "Ratio",
+          "method_qualifier": null,
+          "compatible_units": ["mg/mmol"],
+          "mapping_role": "UNIT_COMPATIBLE_RATIO"
+        },
+        {
+          "loinc_code": "14959-1",
+          "long_common_name": "Microalbumin/Creatinine [Mass Ratio] in Urine by Detection limit <= 20 mg/L",
+          "property": "MRto",
+          "method_qualifier": "Detection limit <= 20 mg/L",
+          "compatible_units": ["mg/g"],
+          "mapping_role": "METHOD_SPECIFIC_MASS_RATIO"
+        }
+      ],
       "aliases": [
         "uacr",
         "urine acr",
@@ -634,7 +652,7 @@
         "publication_year": 2024,
         "source_url": "https://kdigo.org/guidelines/ckd-evaluation-and-management/",
         "verification_status": "VERIFIED_DOCUMENTED_SOURCE",
-        "clinical_notes": "Canonical generic LOINC 9318-7 (Albumin/Creatinine [Mass Ratio] in Urine); method-specific LOINC 14959-1 (Microalbumin/Creatinine [Mass Ratio] in Urine by Detection limit <= 20 mg/L) is distinct and retained only with its method qualifier. KDIGO 2024 publishes mg/g * 0.113 = mg/mmol (mathematical reciprocal ~8.85) and creatinine-molar-mass factor 8.84 (113.12 g/mol) as approximate conversions; categories A1-A3 are evaluated natively in mg/g or mg/mmol. Licensed under CC BY-NC-ND 4.0 (copyright KDIGO / Elsevier / ISN); restricted to local educational/prototype use without written KDIGO permission."
+        "clinical_notes": "Multi-LOINC spot-urine uACR mappings: canonical generic mass-ratio LOINC 9318-7 (mg/g), ratio LOINC 32294-1 (mg/mmol), and method-specific LOINC 14959-1 (Microalbumin/Creatinine [Mass Ratio] in Urine by Detection limit <= 20 mg/L; mg/g). 24-hour timed urine codes (13705-9, 14958-3, 77254-1) are excluded from spot uACR evaluation. KDIGO 2024 publishes mg/g * 0.113 = mg/mmol (mathematical reciprocal ~8.85) and creatinine-molar-mass factor 8.84 (113.12 g/mol) as approximate conversions; categories A1-A3 are evaluated natively in mg/g or mg/mmol. Licensed under CC BY-NC-ND 4.0 (copyright KDIGO / Elsevier / ISN); restricted to local educational/prototype use without written KDIGO permission."
       }
     }
   ]

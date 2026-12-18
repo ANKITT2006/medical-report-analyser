@@ -73,7 +73,8 @@ class CanonicalReferenceAdapter:
             "treatment_targets": [],
             "risk_thresholds": [],
             "unit_conversions": [],
-            "clinical_contexts": []
+            "clinical_contexts": [],
+            "loinc_mappings": []
         }
 
         for b in data.get("biomarkers", []):
@@ -101,6 +102,32 @@ class CanonicalReferenceAdapter:
                 "loinc_method_type": ld.get("method_type", "Automated count")
             }
             records["metrics"].append(metric_record)
+
+            add_loincs = b.get("additional_loinc_mappings")
+            if add_loincs:
+                for lm in add_loincs:
+                    records["loinc_mappings"].append({
+                        "metric_id": mid,
+                        "loinc_code": lm["loinc_code"],
+                        "long_common_name": lm["long_common_name"],
+                        "loinc_property": lm["property"],
+                        "method_qualifier": lm.get("method_qualifier"),
+                        "compatible_units_json": json.dumps(lm["compatible_units"]),
+                        "mapping_role": lm["mapping_role"],
+                    })
+            elif loinc:
+                compat_units = [s_unit] + [
+                    uc["unit"] for uc in b.get("supported_alternative_units", []) if uc.get("unit")
+                ]
+                records["loinc_mappings"].append({
+                    "metric_id": mid,
+                    "loinc_code": loinc,
+                    "long_common_name": cname,
+                    "loinc_property": ld.get("property", "MCnc"),
+                    "method_qualifier": None,
+                    "compatible_units_json": json.dumps(compat_units),
+                    "mapping_role": "PRIMARY_CANONICAL",
+                })
 
             for alias in b.get("aliases", []):
                 records["aliases"].append({"alias": alias.strip().lower(), "metric_id": mid})

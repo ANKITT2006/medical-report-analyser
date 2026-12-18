@@ -111,6 +111,34 @@
               "method_type": { "type": "string" }
             }
           },
+          "additional_loinc_mappings": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "loinc_code",
+                "long_common_name",
+                "property",
+                "compatible_units",
+                "mapping_role"
+              ],
+              "additionalProperties": false,
+              "properties": {
+                "loinc_code": {
+                  "type": "string",
+                  "pattern": "^[0-9]{3,5}-[0-9]$"
+                },
+                "long_common_name": { "type": "string" },
+                "property": { "type": "string" },
+                "method_qualifier": { "type": ["string", "null"] },
+                "compatible_units": {
+                  "type": "array",
+                  "items": { "type": "string" }
+                },
+                "mapping_role": { "type": "string" }
+              }
+            }
+          },
           "aliases": {
             "type": "array",
             "items": { "type": "string" }

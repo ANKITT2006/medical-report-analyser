@@ -59,28 +59,40 @@ class TestPhase4244UacrClinicalImplementation(unittest.TestCase):
         self.assertEqual(metrics["uacr"].loinc_code, "9318-7")
         self.assertEqual(metrics["uacr"].unit, "mg/g")
 
-        # Generic 9318-7 resolves to uacr
+        # Generic 9318-7 resolves to uacr (mg/g compatible)
         bio_9318, st_9318, err_9318 = self.resolver.resolve("9318-7")
         self.assertEqual(st_9318, BiomarkerResolutionStatus.RESOLVED, err_9318)
         self.assertEqual(bio_9318["metric_id"], "uacr")
         self.assertEqual(bio_9318["loinc_code"], "9318-7")
+        self.assertIsNone(bio_9318.get("method_qualifier"))
+        self.assertEqual(bio_9318.get("compatible_units"), ["mg/g"])
 
-        # Bare 14959-1 without method qualifier must NOT silently map to generic 9318-7
-        bio_bare_14959, st_bare_14959, msg_bare = self.resolver.resolve("14959-1")
-        self.assertIsNone(bio_bare_14959)
-        self.assertEqual(st_bare_14959, BiomarkerResolutionStatus.UNKNOWN)
-        self.assertIn("Detection limit <= 20 mg/L", msg_bare)
+        # Ratio code 32294-1 resolves to uacr (mg/mmol compatible)
+        bio_32294, st_32294, err_32294 = self.resolver.resolve("32294-1")
+        self.assertEqual(st_32294, BiomarkerResolutionStatus.RESOLVED, err_32294)
+        self.assertEqual(bio_32294["metric_id"], "uacr")
+        self.assertEqual(bio_32294["loinc_code"], "32294-1")
+        self.assertIsNone(bio_32294.get("method_qualifier"))
+        self.assertEqual(bio_32294.get("compatible_units"), ["mg/mmol"])
 
-        # Method-specific 14959-1 WITH its qualifier retained resolves and preserves 14959-1 + qualifier
-        for qualified_14959 in (
+        # Both code-only 14959-1 AND qualified 14959-1 resolve as method-specific uACR retaining qualifier
+        for label_14959 in (
+            "14959-1",
             "14959-1 (Detection limit <= 20 mg/L)",
             "Microalbumin/Creatinine [Mass Ratio] in Urine by Detection limit <= 20 mg/L",
         ):
-            bio_q, st_q, err_q = self.resolver.resolve(qualified_14959)
+            bio_q, st_q, err_q = self.resolver.resolve(label_14959)
             self.assertEqual(st_q, BiomarkerResolutionStatus.RESOLVED, err_q)
             self.assertEqual(bio_q["metric_id"], "uacr")
             self.assertEqual(bio_q["loinc_code"], "14959-1")
             self.assertEqual(bio_q["method_qualifier"], "Detection limit <= 20 mg/L")
+            self.assertEqual(bio_q.get("compatible_units"), ["mg/g"])
+
+        # Excluded 24-hour timed urine codes remain UNKNOWN
+        for excluded_code in ("13705-9", "14958-3", "77254-1"):
+            bio_ex, st_ex, _ = self.resolver.resolve(excluded_code)
+            self.assertIsNone(bio_ex)
+            self.assertEqual(st_ex, BiomarkerResolutionStatus.UNKNOWN)
 
         for alias in (
             "uACR",
@@ -252,12 +264,45 @@ class TestPhase4244UacrClinicalImplementation(unittest.TestCase):
         self.assertEqual(r_doc3["clinical_report"]["findings"][0]["clinical_category"], "A3")
         self.assertEqual(r_doc3["clinical_report"]["findings"][0]["unit"], "mg/mmol")
 
+        # Multi-LOINC code-only API & document parity + incompatible code/unit rejection
+        c_32294, r_32294 = _post_analyze({"query": "32294-1: 3.0 mg/mmol", "gender": "male", "age_years": 65})
+        self.assertEqual(c_32294, 200)
+        f_32294 = r_32294["findings"][0]
+        self.assertEqual(f_32294["clinical_category"], "A2")
+        self.assertEqual(f_32294["loinc_code"], "32294-1")
+        self.assertIsNone(f_32294["loinc_method_qualifier"])
+
+        c_14959, r_14959 = _post_analyze({"query": "14959-1: 25 mg/g", "gender": "female", "age_years": 50, "pregnancy_status": "not_pregnant"})
+        self.assertEqual(c_14959, 200)
+        f_14959 = r_14959["findings"][0]
+        self.assertEqual(f_14959["clinical_category"], "A1")
+        self.assertEqual(f_14959["loinc_code"], "14959-1")
+        self.assertEqual(f_14959["loinc_method_qualifier"], "Detection limit <= 20 mg/L")
+
+        doc_14959 = b"Test Name\tResult\tUnits\tReference Range\n14959-1\t45\tmg/g\t< 30\n"
+        c_d14959, r_d14959 = web_app.process_document_upload(
+            doc_14959, "uacr_14959.txt", "text/plain", {"gender": "male", "age_years": "60"}
+        )
+        self.assertEqual(c_d14959, 200)
+        fd14959 = r_d14959["clinical_report"]["findings"][0]
+        self.assertEqual(fd14959["clinical_category"], "A2")
+        self.assertEqual(fd14959["loinc_code"], "14959-1")
+        self.assertEqual(fd14959["loinc_method_qualifier"], "Detection limit <= 20 mg/L")
+
+        # Incompatible LOINC/unit combinations must be rejected as Inconclusive
+        patient = PatientContext(age_years=55, biological_sex="male", is_pregnant=False)
+        for code_lbl, bad_u in (("9318-7", "mg/mmol"), ("32294-1", "mg/g"), ("14959-1", "mg/mmol")):
+            f_incompat = self.engine.evaluate_observation(code_lbl, 10.0, bad_u, patient)
+            self.assertEqual(f_incompat.status, MetricStatus.INCONCLUSIVE, f"{code_lbl} + {bad_u}")
+            self.assertIn("incompatible", f_incompat.clinical_note.lower())
+
         # Frontend renders uACR category, original unit, and kidneyComplementarySummary
         with open(os.path.join(PROJECT_ROOT, "website", "script.js"), "r", encoding="utf-8") as f:
             js_src = f.read()
         self.assertIn("kidneyComplementarySummary", js_src)
         self.assertIn("conversionApplied.original_unit", js_src)
         self.assertIn("Approx. converted:", js_src)
+        self.assertIn("loincMethodQualifier", js_src)
         self.assertIn("Albuminuria Category", js_src)
 
         # Repeated seeding idempotency & SQLite integrity on temp DB
@@ -267,10 +312,14 @@ class TestPhase4244UacrClinicalImplementation(unittest.TestCase):
             c_2 = seed_database(db_path)
             self.assertEqual(c_1["metrics"], 31)
             self.assertEqual(c_2["metrics"], 31)
+            self.assertEqual(c_1["loinc_mappings"], 33)
+            self.assertEqual(c_2["loinc_mappings"], 33)
             self.assertEqual(c_1["risk_thresholds"], 31)
             self.assertEqual(c_2["risk_thresholds"], 31)
             conn = sqlite3.connect(db_path)
             self.assertEqual(conn.execute("PRAGMA integrity_check").fetchone()[0], "ok")
+            uacr_map_count = conn.execute("SELECT COUNT(*) FROM metric_loinc_mappings WHERE metric_id='uacr'").fetchone()[0]
+            self.assertEqual(uacr_map_count, 3)
             conn.close()
 
 

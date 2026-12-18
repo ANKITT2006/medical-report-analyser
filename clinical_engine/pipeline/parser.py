@@ -73,6 +73,9 @@ REF_RANGE_PATTERN = re.compile(
 
 def clean_label(text: str) -> str:
     """Strips bullets, numbering, asterisks, and whitespace from label text."""
+    stripped = text.strip()
+    if re.match(r"^\d{3,5}-\d(?:\s*\(.*\))?$", stripped):
+        return re.sub(r"[\*:]+$", "", stripped).strip()
     t = re.sub(r"^[\*\-\•\d\.\s]+", "", text).strip()
     return re.sub(r"[\*:]+$", "", t).strip()
 
@@ -851,13 +854,28 @@ class ClinicalReportParser:
             if not line_str or line_str.startswith("#") or line_str.startswith("//"):
                 continue
 
+            loinc_line = re.match(
+                r"^(?P<label>\d{3,5}-\d(?:\s*\([^\)]*\))?)\s*[:=]\s*(?P<value>[+\-]?[0-9]+(?:,[0-9]{3})*(?:\.[0-9]+)?)\s*(?P<unit>[A-Za-z\/%µμu\^0-9\-\*\.⁰¹²³⁴⁵⁶⁷⁸⁹]+)?",
+                line_str,
+            )
+            if loinc_line:
+                observations.append(ParsedObservation(
+                    raw_key=loinc_line.group("label").strip(),
+                    detected_value=float(loinc_line.group("value").replace(",", "")),
+                    raw_unit=loinc_line.group("unit").strip() if loinc_line.group("unit") else None,
+                    line_number=idx,
+                    is_inconclusive=False,
+                ))
+                continue
+
             matches = list(cls.OBSERVATION_PATTERN.finditer(line_str))
             for match in matches:
                 label = match.group("label").strip()
                 val_str = match.group("value").replace(",", "").strip()
                 unit = match.group("unit").strip() if match.group("unit") else None
 
-                label = re.sub(r"^[\*\-\•\d\.\s]+", "", label).strip()
+                if not re.match(r"^\d{3,5}-\d(?:\s*\(.*\))?$", label):
+                    label = re.sub(r"^[\*\-\•\d\.\s]+", "", label).strip()
                 if not label:
                     continue
 

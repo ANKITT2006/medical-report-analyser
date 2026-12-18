@@ -6,6 +6,7 @@ Fully reconciled with Phase 2 Canonical Reference Schemas.
 
 import abc
 import json
+import re
 import sqlite3
 import os
 from pathlib import Path
@@ -255,6 +256,22 @@ class SQLClinicalRepository(ClinicalRepository):
                 )
             """)
 
+            # 9b. metric_loinc_mappings (Additive multi-LOINC unit-compatible & method-qualified mappings)
+            cursor.execute("""
+                CREATE TABLE IF NOT EXISTS metric_loinc_mappings (
+                    mapping_id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    metric_id TEXT NOT NULL,
+                    loinc_code TEXT NOT NULL,
+                    long_common_name TEXT NOT NULL,
+                    loinc_property TEXT NOT NULL,
+                    method_qualifier TEXT,
+                    compatible_units_json TEXT NOT NULL,
+                    mapping_role TEXT NOT NULL,
+                    FOREIGN KEY (metric_id) REFERENCES lab_metrics(metric_id) ON DELETE CASCADE,
+                    CONSTRAINT uq_metric_loinc UNIQUE (metric_id, loinc_code)
+                )
+            """)
+
             # 10. Clinical Protocols & Mappings (Preserved)
             cursor.execute("""
                 CREATE TABLE IF NOT EXISTS clinical_protocols (
@@ -494,25 +511,16 @@ class SQLClinicalRepository(ClinicalRepository):
         self, test_name_or_code: str, patient: PatientContext
     ) -> IntervalSelectionResult:
         """Fetch deterministic, demographic-specific biological reference interval and critical limits."""
-        cleaned = test_name_or_code.strip().lower()
+        metric_id = self.resolve_metric_id(test_name_or_code)
+        if not metric_id:
+            return IntervalSelectionResult(
+                is_conclusive=False,
+                inconclusive_code="UNKNOWN_BIOMARKER",
+                inconclusive_reason=f"Biomarker '{test_name_or_code}' is not indexed in clinical reference repository."
+            )
         conn = self._get_connection()
         try:
             cursor = conn.cursor()
-            cursor.execute("""
-                SELECT metric_id FROM metric_aliases WHERE LOWER(alias) = ?
-                UNION
-                SELECT metric_id FROM lab_metrics WHERE LOWER(metric_id) = ? OR LOWER(canonical_name) = ? OR loinc_code = ?
-                LIMIT 1
-            """, (cleaned, cleaned, cleaned, test_name_or_code.strip()))
-            row = cursor.fetchone()
-            if not row:
-                return IntervalSelectionResult(
-                    is_conclusive=False,
-                    inconclusive_code="UNKNOWN_BIOMARKER",
-                    inconclusive_reason=f"Biomarker '{test_name_or_code}' is not indexed in clinical reference repository."
-                )
-
-            metric_id = row["metric_id"]
 
             # Load Reference Intervals
             cursor.execute("SELECT * FROM metric_reference_intervals WHERE metric_id = ?", (metric_id,))
@@ -653,33 +661,89 @@ class SQLClinicalRepository(ClinicalRepository):
         finally:
             conn.close()
 
-    def resolve_metric_id(self, test_name_or_code: str) -> Optional[str]:
-        """Resolve a test name, alias, metric_id, or LOINC code to its canonical metric_id."""
+    def resolve_metric_details(self, test_name_or_code: str) -> Optional[Dict[str, Any]]:
+        """Resolve a test name, alias, metric_id, or LOINC code with LOINC/unit/qualifier metadata."""
         if not test_name_or_code or not str(test_name_or_code).strip():
             return None
-        cleaned = str(test_name_or_code).strip().lower()
-        if "14959-1" in cleaned and (
-            "detection limit <= 20 mg/l" not in cleaned and "detection limit <=20 mg/l" not in cleaned
-        ):
-            return None
-        if (
-            ("14959-1" in cleaned and ("detection limit <= 20 mg/l" in cleaned or "detection limit <=20 mg/l" in cleaned))
-            or "microalbumin/creatinine [mass ratio] in urine by detection limit <= 20 mg/l" in cleaned
-        ):
-            return "uacr"
+        raw_str = str(test_name_or_code).strip()
+        cleaned = raw_str.lower()
         conn = self._get_connection()
         try:
             cursor = conn.cursor()
+
+            # 1. Check metric_loinc_mappings (exact LOINC code, qualified LOINC label, or long_common_name)
+            loinc_match = re.match(r"^(\d{3,5}-\d)(?:\s*\(.*\))?$", cleaned)
+            if loinc_match:
+                code_only = loinc_match.group(1)
+                cursor.execute("""
+                    SELECT metric_id, loinc_code, long_common_name, loinc_property,
+                           method_qualifier, compatible_units_json, mapping_role
+                    FROM metric_loinc_mappings
+                    WHERE LOWER(loinc_code) = ?
+                    LIMIT 1
+                """, (code_only,))
+                mrow = cursor.fetchone()
+                if mrow:
+                    return {
+                        "metric_id": mrow["metric_id"],
+                        "loinc_code": mrow["loinc_code"],
+                        "method_qualifier": mrow["method_qualifier"],
+                        "compatible_units": json.loads(mrow["compatible_units_json"]),
+                        "mapping_role": mrow["mapping_role"],
+                        "matched_by": "loinc_code",
+                    }
+
             cursor.execute("""
-                SELECT metric_id FROM metric_aliases WHERE LOWER(alias) = ?
-                UNION
-                SELECT metric_id FROM lab_metrics WHERE LOWER(metric_id) = ? OR LOWER(canonical_name) = ? OR loinc_code = ?
+                SELECT metric_id, loinc_code, long_common_name, loinc_property,
+                       method_qualifier, compatible_units_json, mapping_role
+                FROM metric_loinc_mappings
+                WHERE LOWER(long_common_name) = ?
                 LIMIT 1
-            """, (cleaned, cleaned, cleaned, str(test_name_or_code).strip()))
+            """, (cleaned,))
+            lcn_row = cursor.fetchone()
+            if lcn_row:
+                return {
+                    "metric_id": lcn_row["metric_id"],
+                    "loinc_code": lcn_row["loinc_code"],
+                    "method_qualifier": lcn_row["method_qualifier"],
+                    "compatible_units": json.loads(lcn_row["compatible_units_json"]),
+                    "mapping_role": lcn_row["mapping_role"],
+                    "matched_by": "loinc_long_name",
+                }
+
+            # 2. Check metric_aliases and lab_metrics
+            cursor.execute("""
+                SELECT metric_id, canonical_name, loinc_code FROM lab_metrics
+                WHERE LOWER(metric_id) = ? OR LOWER(canonical_name) = ? OR LOWER(loinc_code) = ?
+                LIMIT 1
+            """, (cleaned, cleaned, cleaned))
             row = cursor.fetchone()
-            return row["metric_id"] if row else None
+            if not row:
+                cursor.execute("""
+                    SELECT m.metric_id, m.canonical_name, m.loinc_code
+                    FROM metric_aliases a
+                    JOIN lab_metrics m ON a.metric_id = m.metric_id
+                    WHERE LOWER(a.alias) = ?
+                    LIMIT 1
+                """, (cleaned,))
+                row = cursor.fetchone()
+            if row:
+                return {
+                    "metric_id": row["metric_id"],
+                    "loinc_code": row["loinc_code"],
+                    "method_qualifier": None,
+                    "compatible_units": None,
+                    "mapping_role": "ALIAS_OR_NAME",
+                    "matched_by": "alias_or_name",
+                }
+            return None
         finally:
             conn.close()
+
+    def resolve_metric_id(self, test_name_or_code: str) -> Optional[str]:
+        """Resolve a test name, alias, metric_id, or LOINC code to its canonical metric_id."""
+        details = self.resolve_metric_details(test_name_or_code)
+        return details["metric_id"] if details else None
 
     def get_risk_tiers(self, metric_id: str) -> List[RiskTier]:
         """Fetch all risk/staging classification tiers for metric ordered by lower_bound descending."""
@@ -886,7 +950,8 @@ class SQLClinicalRepository(ClinicalRepository):
             "treatment_targets": 0,
             "risk_thresholds": 0,
             "unit_conversions": 0,
-            "clinical_contexts": 0
+            "clinical_contexts": 0,
+            "loinc_mappings": 0
         }
         try:
             cursor = conn.cursor()
@@ -907,6 +972,7 @@ class SQLClinicalRepository(ClinicalRepository):
                         "metric_risk_thresholds",
                         "metric_unit_conversions",
                         "metric_clinical_context",
+                        "metric_loinc_mappings",
                     ):
                         cursor.execute(f"DELETE FROM {child_table} WHERE metric_id = ?", (mid,))
                     cursor.execute("""
@@ -1040,6 +1106,19 @@ class SQLClinicalRepository(ClinicalRepository):
                         cc["source_url"], cc["provenance_verification_status"], cc["provenance_clinical_notes"]
                     ))
                     counts["clinical_contexts"] += 1
+
+                # 10. Multi-LOINC Mappings
+                for lm in parsed.get("loinc_mappings", []):
+                    cursor.execute("""
+                        INSERT OR REPLACE INTO metric_loinc_mappings
+                        (metric_id, loinc_code, long_common_name, loinc_property,
+                         method_qualifier, compatible_units_json, mapping_role)
+                        VALUES (?, ?, ?, ?, ?, ?, ?)
+                    """, (
+                        lm["metric_id"], lm["loinc_code"], lm["long_common_name"], lm["loinc_property"],
+                        lm.get("method_qualifier"), lm["compatible_units_json"], lm["mapping_role"]
+                    ))
+                    counts["loinc_mappings"] += 1
 
             conn.commit()
             return counts

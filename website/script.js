@@ -307,7 +307,9 @@ function mapBackendResponseToClientModel(data) {
             description: f.clinical_note || '',
             category: f.category,
             clinicalCategory: f.clinical_category || null,
-            conversionApplied: f.conversion_applied || null
+            conversionApplied: f.conversion_applied || null,
+            loincCode: f.loinc_code || null,
+            loincMethodQualifier: f.loinc_method_qualifier || null
         };
     });
 
@@ -619,7 +621,7 @@ function renderBiomarkersTable(markers, filter) {
         const tr = document.createElement('tr');
         tr.innerHTML = `
             <td class="marker-name-cell">
-                <strong>${escapeHtml(m.name)}</strong>${m.clinicalCategory ? ` <span class="badge badge-neutral">${escapeHtml(/^(G[1-5]|A[1-3])$/.test(m.clinicalCategory) ? `KDIGO Category: ${m.clinicalCategory}` : m.clinicalCategory)}</span>` : ''}
+                <strong>${escapeHtml(m.name)}</strong>${m.clinicalCategory ? ` <span class="badge badge-neutral">${escapeHtml(/^(G[1-5]|A[1-3])$/.test(m.clinicalCategory) ? `KDIGO Category: ${m.clinicalCategory}` : m.clinicalCategory)}</span>` : ''}${m.loincCode ? ` <small class="text-muted">[LOINC ${escapeHtml(m.loincCode)}${m.loincMethodQualifier ? ` · ${escapeHtml(m.loincMethodQualifier)}` : ''}]</small>` : ''}
                 <span class="marker-desc-sub">${escapeHtml(m.description)}</span>
             </td>
             <td class="marker-value-cell">

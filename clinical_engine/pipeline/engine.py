@@ -61,7 +61,9 @@ class DiagnosticEngine:
         raw_label: str,
         detected_val: Optional[float],
         raw_unit: Optional[str],
-        patient: PatientContext
+        patient: PatientContext,
+        source_loinc_code: Optional[str] = None,
+        loinc_method_qualifier: Optional[str] = None,
     ) -> ClinicalFinding:
         """
         Contextually evaluates a single observation:
@@ -165,7 +167,9 @@ class DiagnosticEngine:
                     )
                 if resolved_id == "uacr":
                     return self._evaluate_uacr_kdigo_category(
-                        raw_label, detected_val, raw_unit, patient
+                        raw_label, detected_val, raw_unit, patient,
+                        source_loinc_code=source_loinc_code,
+                        loinc_method_qualifier=loinc_method_qualifier,
                     )
 
             return ClinicalFinding(
@@ -1211,16 +1215,33 @@ class DiagnosticEngine:
         detected_val: Optional[float],
         raw_unit: Optional[str],
         patient: PatientContext,
+        source_loinc_code: Optional[str] = None,
+        loinc_method_qualifier: Optional[str] = None,
     ) -> ClinicalFinding:
         """
-        Evaluates Urine Albumin-to-Creatinine Ratio (uACR, canonical generic LOINC 9318-7)
-        using KDIGO 2024 A1-A3 albuminuria categories in native units (mg/g or mg/mmol)
-        for supported non-pregnant adults (18-120 years).
+        Evaluates Urine Albumin-to-Creatinine Ratio (uACR) using KDIGO 2024
+        A1-A3 albuminuria categories in native units (mg/g or mg/mmol)
+        for supported non-pregnant adults (18-120 years), preserving incoming
+        verified LOINC code (9318-7, 32294-1, or method-specific 14959-1)
+        and method qualifier metadata.
         """
+        loinc_details = None
+        if hasattr(self.repository, "resolve_metric_details"):
+            loinc_details = self.repository.resolve_metric_details(source_loinc_code or raw_label)
+        effective_loinc = source_loinc_code or (loinc_details["loinc_code"] if loinc_details else "9318-7")
+        effective_qualifier = (
+            loinc_method_qualifier
+            if loinc_method_qualifier is not None
+            else (loinc_details.get("method_qualifier") if loinc_details else None)
+        )
+        compat_units = loinc_details.get("compatible_units") if loinc_details else None
+
         ctx_halt = self._validate_adult_non_pregnant_context(
             "uacr", raw_label, detected_val, raw_unit, patient, category="KFT"
         )
         if ctx_halt is not None:
+            ctx_halt.loinc_code = effective_loinc
+            ctx_halt.loinc_method_qualifier = effective_qualifier
             return ctx_halt
 
         if detected_val is None or math.isnan(detected_val) or detected_val < 0:
@@ -1237,6 +1258,8 @@ class DiagnosticEngine:
                 is_abnormal=False,
                 is_critical=False,
                 clinical_note=f"Invalid or non-numeric value for '{raw_label}'.",
+                loinc_code=effective_loinc,
+                loinc_method_qualifier=effective_qualifier,
             )
         if not raw_unit or not str(raw_unit).strip():
             return ClinicalFinding(
@@ -1252,6 +1275,8 @@ class DiagnosticEngine:
                 is_abnormal=False,
                 is_critical=False,
                 clinical_note=f"Missing unit for '{raw_label}'. Supported units are 'mg/g' and 'mg/mmol'.",
+                loinc_code=effective_loinc,
+                loinc_method_qualifier=effective_qualifier,
             )
 
         from clinical_engine.pipeline.normalizer import UnitLexicalNormalizer
@@ -1275,7 +1300,33 @@ class DiagnosticEngine:
                     f"Unsupported unit '{raw_unit}'. Supported uACR units are 'mg/g' and 'mg/mmol'. "
                     "Urine albumin concentration alone (e.g., mg/L) cannot be evaluated as uACR."
                 ),
+                loinc_code=effective_loinc,
+                loinc_method_qualifier=effective_qualifier,
             )
+
+        if compat_units is not None and effective_unit not in compat_units:
+            return ClinicalFinding(
+                metric_id="uacr",
+                biomarker_name=raw_label,
+                category="KFT",
+                detected_value=detected_val,
+                unit=raw_unit,
+                reference_range_text="Incompatible LOINC/Unit",
+                status=MetricStatus.INCONCLUSIVE,
+                severity=SeverityLevel.INCONCLUSIVE,
+                gauge_percent=50,
+                is_abnormal=False,
+                is_critical=False,
+                clinical_note=(
+                    f"LOINC {effective_loinc} is incompatible with unit '{raw_unit}' "
+                    f"(normalized: '{effective_unit}'). Compatible unit(s): {', '.join(compat_units)}."
+                ),
+                loinc_code=effective_loinc,
+                loinc_method_qualifier=effective_qualifier,
+            )
+
+        if compat_units is None and effective_unit == "mg/mmol" and source_loinc_code is None:
+            effective_loinc = "32294-1"
 
         conv_info: Optional[Dict[str, Any]] = None
         if effective_unit == "mg/g":
@@ -1345,15 +1396,17 @@ class DiagnosticEngine:
             "KDIGO mg/g and mg/mmol boundaries are approximate equivalents. "
             "Not an autonomous medical diagnosis."
         )
+        qual_suffix = f" Method qualifier: {effective_qualifier}." if effective_qualifier else ""
+        loinc_prefix = f"[LOINC {effective_loinc}{'; ' + effective_qualifier if effective_qualifier else ''}] "
         if a_code == "A1":
             note = (
-                f"KDIGO Albuminuria Category A1 ({native_desc}). "
-                f"Does not prove kidney disease is absent. {chronicity_note}"
+                f"{loinc_prefix}KDIGO Albuminuria Category A1 ({native_desc}). "
+                f"Does not prove kidney disease is absent. {chronicity_note}{qual_suffix}"
             )
         else:
             note = (
-                f"KDIGO Albuminuria Category {a_code} ({native_desc}). "
-                f"Does not establish a standalone CKD diagnosis. {chronicity_note}"
+                f"{loinc_prefix}KDIGO Albuminuria Category {a_code} ({native_desc}). "
+                f"Does not establish a standalone CKD diagnosis. {chronicity_note}{qual_suffix}"
             )
 
         alerts: List[str] = []
@@ -1388,6 +1441,8 @@ class DiagnosticEngine:
             diagnostic_alerts=alerts,
             conversion_applied=conv_info,
             clinical_category=a_code,
+            loinc_code=effective_loinc,
+            loinc_method_qualifier=effective_qualifier,
         )
 
     def analyze_report(
@@ -1545,7 +1600,14 @@ class DiagnosticEngine:
                 detected_val=eval_val,
                 raw_unit=eval_unit,
                 patient=patient,
+                source_loinc_code=obs.loinc_code,
+                loinc_method_qualifier=obs.loinc_method_qualifier,
             )
+
+            if finding.loinc_code is None and obs.loinc_code is not None:
+                finding.loinc_code = obs.loinc_code
+            if finding.loinc_method_qualifier is None and obs.loinc_method_qualifier is not None:
+                finding.loinc_method_qualifier = obs.loinc_method_qualifier
 
             if finding.conversion_applied is None and obs.conversion_audit is not None:
                 finding.conversion_applied = obs.conversion_audit.to_dict()
