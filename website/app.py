@@ -502,8 +502,16 @@ def process_document_upload(
 class MedicalReportHandler(BaseHTTPRequestHandler):
     def _send_cors_headers(self):
         self.send_header("Access-Control-Allow-Origin", "*")
-        self.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
-        self.send_header("Access-Control-Allow-Headers", "Content-Type")
+        self.send_header("Access-Control-Allow-Methods", "GET, POST, DELETE, OPTIONS")
+        self.send_header("Access-Control-Allow-Headers", "Content-Type, X-Case-Token")
+
+    def _get_case_token(self, data: Optional[Dict[str, Any]] = None) -> Optional[str]:
+        hdr = self.headers.get("X-Case-Token") if self.headers else None
+        if hdr and hdr.strip():
+            return hdr.strip()
+        if data and data.get("case_token"):
+            return str(data["case_token"]).strip()
+        return None
 
     def _send_json(self, status_code: int, payload: Dict[str, Any]):
         self.send_response(status_code)
@@ -535,6 +543,31 @@ class MedicalReportHandler(BaseHTTPRequestHandler):
         elif self.path == "/metrics":
             metrics = [m.to_dict() for m in repository.list_all_metrics()]
             self._send_json(200, {"status": "success", "metrics": metrics})
+        elif self.path.startswith("/cases/") and self.path.endswith("/kidney-history"):
+            parts = [p for p in self.path.split("/") if p]
+            if len(parts) != 3 or parts[0] != "cases" or parts[2] != "kidney-history":
+                self._send_json(404, {"status": "error", "message": "Invalid case history path."})
+                return
+            case_id = parts[1]
+            token = self._get_case_token()
+            try:
+                obs_list, err = repository.list_longitudinal_kidney_observations(case_id, token)
+                if err == "CASE_NOT_FOUND":
+                    self._send_json(404, {"status": "error", "error": {"code": err, "message": "Case workspace not found."}})
+                    return
+                if err == "UNAUTHORIZED_CASE_ACCESS":
+                    self._send_json(403, {"status": "error", "error": {"code": err, "message": "Valid case access token required."}})
+                    return
+                from clinical_engine.pipeline.longitudinal import LongitudinalKidneyEvaluator
+                evaluation = LongitudinalKidneyEvaluator.evaluate_case_history(case_id, obs_list or [])
+                self._send_json(200, {
+                    "status": "success",
+                    "case_id": case_id,
+                    "observations": obs_list or [],
+                    "chronicity_evaluation": evaluation,
+                })
+            except Exception:
+                self._send_json(500, {"status": "error", "message": "Internal server error."})
         else:
             self.send_response(404)
             self.end_headers()
@@ -656,6 +689,117 @@ class MedicalReportHandler(BaseHTTPRequestHandler):
             )
             self._send_json(http_code, response_payload)
 
+        elif self.path == "/cases":
+            try:
+                content_length = int(self.headers.get("Content-Length", 0))
+                body = self.rfile.read(content_length) if content_length > 0 else b"{}"
+                data = json.loads(body.decode("utf-8")) if body else {}
+                created = repository.create_longitudinal_case(
+                    case_id=data.get("case_id"),
+                    case_label=data.get("case_label"),
+                )
+                self._send_json(201, {"status": "success", **created})
+            except ValueError as ve:
+                self._send_json(400, {"status": "error", "error": {"code": "INVALID_CASE_REQUEST", "message": str(ve)}})
+            except Exception:
+                self._send_json(500, {"status": "error", "message": "Internal server error."})
+
+        elif self.path.startswith("/cases/") and self.path.endswith("/observations"):
+            parts = [p for p in self.path.split("/") if p]
+            if len(parts) != 3 or parts[0] != "cases" or parts[2] != "observations":
+                self._send_json(404, {"status": "error", "message": "Invalid case observations path."})
+                return
+            case_id = parts[1]
+            try:
+                content_length = int(self.headers.get("Content-Length", 0))
+                if content_length <= 0 or content_length > MAX_DOCUMENT_BYTES:
+                    self._send_json(400, {"status": "error", "message": "Invalid request body size."})
+                    return
+                data = json.loads(self.rfile.read(content_length).decode("utf-8"))
+                token = self._get_case_token(data)
+                ok, auth_err = repository.verify_case_access(case_id, token)
+                if not ok:
+                    code = 404 if auth_err == "CASE_NOT_FOUND" else 403
+                    self._send_json(code, {"status": "error", "error": {"code": auth_err, "message": "Case access denied or not found."}})
+                    return
+
+                raw_items = data.get("observations")
+                if raw_items is None and "observation" in data:
+                    raw_items = [data["observation"]]
+                if not isinstance(raw_items, list) or not raw_items:
+                    self._send_json(400, {"status": "error", "error": {"code": "MISSING_OBSERVATIONS", "message": "Provide non-empty observations list."}})
+                    return
+
+                added = []
+                duplicates = []
+                rejected = []
+                for item in raw_items:
+                    if not isinstance(item, dict):
+                        rejected.append({"reason": "Observation entry must be an object."})
+                        continue
+                    rec, err = repository.add_longitudinal_kidney_observation(case_id, token, item)
+                    if err == "DUPLICATE_OBSERVATION" and rec is not None:
+                        duplicates.append(rec)
+                    elif err is not None:
+                        rejected.append({"metric_id": item.get("metric_id"), "reason": err})
+                    else:
+                        added.append(rec)
+
+                if not added and not duplicates and rejected:
+                    self._send_json(400, {
+                        "status": "error",
+                        "error": {"code": "OBSERVATIONS_REJECTED", "message": rejected[0]["reason"]},
+                        "rejected": rejected,
+                    })
+                    return
+
+                from clinical_engine.pipeline.longitudinal import LongitudinalKidneyEvaluator
+                obs_list, _ = repository.list_longitudinal_kidney_observations(case_id, token)
+                evaluation = LongitudinalKidneyEvaluator.evaluate_case_history(case_id, obs_list or [])
+                self._send_json(200, {
+                    "status": "success",
+                    "case_id": case_id,
+                    "added_count": len(added),
+                    "duplicate_count": len(duplicates),
+                    "rejected_count": len(rejected),
+                    "added": added,
+                    "duplicates": duplicates,
+                    "rejected": rejected,
+                    "chronicity_evaluation": evaluation,
+                })
+            except json.JSONDecodeError:
+                self._send_json(400, {"status": "error", "message": "Invalid JSON payload."})
+            except Exception:
+                self._send_json(500, {"status": "error", "message": "Internal server error."})
+
+        else:
+            self.send_response(404)
+            self.end_headers()
+
+    def do_DELETE(self):
+        parts = [p for p in self.path.split("/") if p]
+        if len(parts) == 4 and parts[0] == "cases" and parts[2] == "observations":
+            case_id, obs_id = parts[1], parts[3]
+            token = self._get_case_token()
+            try:
+                deleted, err = repository.delete_longitudinal_kidney_observation(case_id, obs_id, token)
+                if err == "CASE_NOT_FOUND" or err == "OBSERVATION_NOT_FOUND":
+                    self._send_json(404, {"status": "error", "error": {"code": err, "message": "Resource not found."}})
+                    return
+                if err == "UNAUTHORIZED_CASE_ACCESS":
+                    self._send_json(403, {"status": "error", "error": {"code": err, "message": "Valid case access token required."}})
+                    return
+                from clinical_engine.pipeline.longitudinal import LongitudinalKidneyEvaluator
+                obs_list, _ = repository.list_longitudinal_kidney_observations(case_id, token)
+                evaluation = LongitudinalKidneyEvaluator.evaluate_case_history(case_id, obs_list or [])
+                self._send_json(200, {
+                    "status": "success",
+                    "deleted": deleted,
+                    "observation_id": obs_id,
+                    "chronicity_evaluation": evaluation,
+                })
+            except Exception:
+                self._send_json(500, {"status": "error", "message": "Internal server error."})
         else:
             self.send_response(404)
             self.end_headers()

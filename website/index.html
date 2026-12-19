@@ -457,6 +457,28 @@ WBC Count: 8,400 /uL"></textarea>
                                         </tbody>
                                     </table>
                                 </div>
+
+                                <!-- Longitudinal Kidney Evidence & Chronicity Tracking (Phase 4.2.4.5) -->
+                                <div id="longitudinal-kidney-section" class="glass-card" style="margin-top: 1.5rem; padding: 1.25rem;">
+                                    <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:0.75rem;">
+                                        <h4 style="margin:0;"><i class="fa-solid fa-clock-rotate-left"></i> Kidney Longitudinal History &amp; Chronicity Evidence</h4>
+                                        <small class="text-muted">Non-diagnostic lab persistence tracker (&ge;3 calendar months)</small>
+                                    </div>
+                                    <div style="display:flex; flex-wrap:wrap; gap:0.5rem; margin-top:0.9rem; align-items:center;">
+                                        <button type="button" class="btn btn-secondary" onclick="createLongitudinalCase()">New Pseudonymous Case</button>
+                                        <input type="text" id="long-case-id" placeholder="Case ID (e.g. case-xxxx)" style="padding:0.45rem 0.65rem; border-radius:6px; border:1px solid var(--border-color); background:var(--card-bg); color:var(--text-primary);">
+                                        <input type="password" id="long-case-token" placeholder="Case Token" style="padding:0.45rem 0.65rem; border-radius:6px; border:1px solid var(--border-color); background:var(--card-bg); color:var(--text-primary);">
+                                        <input type="date" id="long-specimen-date" title="Explicit Specimen Collection Date" style="padding:0.45rem 0.65rem; border-radius:6px; border:1px solid var(--border-color); background:var(--card-bg); color:var(--text-primary);">
+                                        <button type="button" class="btn btn-primary" onclick="saveCurrentKidneyFindingsToCase()">Add Current Kidney Findings</button>
+                                        <button type="button" class="btn btn-secondary" onclick="loadLongitudinalKidneyHistory()">Load History</button>
+                                    </div>
+                                    <div id="longitudinal-empty-state" class="text-muted" style="margin-top:0.9rem; font-size:0.9rem;">
+                                        No longitudinal kidney history loaded. Create or select a pseudonymous case workspace to track dated eGFR and uACR measurements.
+                                    </div>
+                                    <div id="longitudinal-summary-box" class="hidden" style="margin-top:1rem;"></div>
+                                    <div id="longitudinal-egfr-box" class="hidden" style="margin-top:1rem;"></div>
+                                    <div id="longitudinal-uacr-box" class="hidden" style="margin-top:1rem;"></div>
+                                </div>
                             </div>
 
                             <!-- Tab 2: Diet & Lifestyle Recommendations -->

@@ -5,10 +5,15 @@ Fully reconciled with Phase 2 Canonical Reference Schemas.
 """
 
 import abc
+import datetime
+import hashlib
+import hmac
 import json
 import re
+import secrets
 import sqlite3
 import os
+import uuid
 from pathlib import Path
 from typing import List, Optional, Any, Dict
 from clinical_engine.domain.schemas import (
@@ -284,6 +289,45 @@ class SQLClinicalRepository(ClinicalRepository):
                     FOREIGN KEY (metric_id) REFERENCES lab_metrics(metric_id) ON DELETE CASCADE,
                     CONSTRAINT uq_excluded_metric_loinc UNIQUE (metric_id, loinc_code)
                 )
+            """)
+
+            # 9d. longitudinal_cases (Pseudonymous case workspaces; no PII merging)
+            cursor.execute("""
+                CREATE TABLE IF NOT EXISTS longitudinal_cases (
+                    case_id TEXT PRIMARY KEY,
+                    case_label TEXT,
+                    access_token_hash TEXT NOT NULL,
+                    created_at TEXT NOT NULL
+                )
+            """)
+
+            # 9e. longitudinal_kidney_observations (Dated eGFR & uACR observations per case)
+            cursor.execute("""
+                CREATE TABLE IF NOT EXISTS longitudinal_kidney_observations (
+                    observation_id TEXT PRIMARY KEY,
+                    case_id TEXT NOT NULL,
+                    metric_id TEXT NOT NULL,
+                    original_value REAL NOT NULL,
+                    original_unit TEXT NOT NULL,
+                    normalized_value REAL,
+                    normalized_unit TEXT,
+                    specimen_date TEXT,
+                    report_date TEXT,
+                    source_loinc_code TEXT,
+                    resolved_loinc_code TEXT,
+                    loinc_mapping_basis TEXT,
+                    loinc_method_qualifier TEXT,
+                    clinical_category TEXT,
+                    is_abnormal INTEGER NOT NULL,
+                    source_document_ref TEXT,
+                    dedup_fingerprint TEXT NOT NULL,
+                    created_at TEXT NOT NULL,
+                    FOREIGN KEY (case_id) REFERENCES longitudinal_cases(case_id) ON DELETE CASCADE
+                )
+            """)
+            cursor.execute("""
+                CREATE INDEX IF NOT EXISTS idx_long_kidney_case_date
+                ON longitudinal_kidney_observations (case_id, metric_id, specimen_date)
             """)
 
             # 10. Clinical Protocols & Mappings (Preserved)
@@ -1282,6 +1326,284 @@ class SQLClinicalRepository(ClinicalRepository):
 
             conn.commit()
             return records_inserted
+        except Exception:
+            conn.rollback()
+            raise
+        finally:
+            conn.close()
+
+    # =========================================================================
+    # PHASE 4.2.4.5: LONGITUDINAL KIDNEY CASE WORKSPACES & OBSERVATIONS
+    # =========================================================================
+
+    def create_longitudinal_case(
+        self,
+        case_id: Optional[str] = None,
+        case_label: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        """Creates an isolated pseudonymous longitudinal case workspace with an access token."""
+        if case_id is not None and str(case_id).strip():
+            cid = str(case_id).strip()
+            if not re.match(r"^[A-Za-z0-9_-]{4,64}$", cid):
+                raise ValueError("case_id must be 4-64 alphanumeric, hyphen, or underscore characters.")
+        else:
+            cid = f"case-{uuid.uuid4().hex[:12]}"
+
+        clean_label = str(case_label).strip()[:80] if case_label and str(case_label).strip() else None
+        raw_token = secrets.token_urlsafe(24)
+        token_hash = hashlib.sha256(raw_token.encode("utf-8")).hexdigest()
+        created_at = datetime.datetime.now(datetime.timezone.utc).isoformat()
+
+        conn = self._get_connection()
+        try:
+            cursor = conn.cursor()
+            cursor.execute("SELECT 1 FROM longitudinal_cases WHERE case_id = ?", (cid,))
+            if cursor.fetchone():
+                raise ValueError(f"Case '{cid}' already exists.")
+            cursor.execute(
+                """
+                INSERT INTO longitudinal_cases (case_id, case_label, access_token_hash, created_at)
+                VALUES (?, ?, ?, ?)
+                """,
+                (cid, clean_label, token_hash, created_at),
+            )
+            conn.commit()
+            return {
+                "case_id": cid,
+                "case_label": clean_label,
+                "case_token": raw_token,
+                "created_at": created_at,
+            }
+        except Exception:
+            conn.rollback()
+            raise
+        finally:
+            conn.close()
+
+    def verify_case_access(self, case_id: str, case_token: Optional[str]) -> tuple:
+        """Verifies pseudonymous case existence and workspace token using constant-time comparison."""
+        if not case_id or not str(case_id).strip():
+            return False, "CASE_NOT_FOUND"
+        cid = str(case_id).strip()
+        conn = self._get_connection()
+        try:
+            cursor = conn.cursor()
+            cursor.execute(
+                "SELECT access_token_hash FROM longitudinal_cases WHERE case_id = ?",
+                (cid,),
+            )
+            row = cursor.fetchone()
+            if not row:
+                return False, "CASE_NOT_FOUND"
+            if not case_token or not str(case_token).strip():
+                return False, "UNAUTHORIZED_CASE_ACCESS"
+            provided_hash = hashlib.sha256(str(case_token).strip().encode("utf-8")).hexdigest()
+            if not hmac.compare_digest(row["access_token_hash"], provided_hash):
+                return False, "UNAUTHORIZED_CASE_ACCESS"
+            return True, None
+        finally:
+            conn.close()
+
+    def add_longitudinal_kidney_observation(
+        self,
+        case_id: str,
+        case_token: Optional[str],
+        observation: Dict[str, Any],
+    ) -> tuple:
+        """
+        Adds a validated eGFR or uACR observation to an isolated case workspace.
+        Returns (record_dict, error_code_or_duplicate_status).
+        """
+        ok, err_code = self.verify_case_access(case_id, case_token)
+        if not ok:
+            return None, err_code
+
+        from clinical_engine.pipeline.longitudinal import validate_iso_date
+        from clinical_engine.pipeline.normalizer import UnitLexicalNormalizer
+
+        metric_id = str(observation.get("metric_id") or "").strip().lower()
+        if metric_id not in ("egfr", "uacr"):
+            return None, "UNSUPPORTED_LONGITUDINAL_METRIC"
+
+        raw_val = observation.get("original_value")
+        try:
+            val = float(raw_val)
+        except (TypeError, ValueError):
+            return None, "INVALID_OBSERVATION_VALUE"
+        if val < 0 or val != val:  # NaN or negative
+            return None, "INVALID_OBSERVATION_VALUE"
+
+        raw_unit = str(observation.get("original_unit") or "").strip()
+        if not raw_unit:
+            return None, "MISSING_UNIT"
+        norm_unit, _ = UnitLexicalNormalizer.normalize_unit(raw_unit)
+        eff_unit = norm_unit or raw_unit
+
+        if metric_id == "egfr":
+            if eff_unit not in ("mL/min/1.73m²", "mL/min/1.73m^2", "mL/min/1.73m2"):
+                return None, "INCOMPATIBLE_EGFR_UNIT"
+            eff_unit = "mL/min/1.73m²"
+            valid_cats = ("G1", "G2", "G3a", "G3b", "G4", "G5")
+        else:
+            if eff_unit not in ("mg/g", "mg/mmol"):
+                return None, "INCOMPATIBLE_UACR_UNIT"
+            valid_cats = ("A1", "A2", "A3")
+
+        clin_cat = observation.get("clinical_category")
+        if clin_cat not in valid_cats:
+            return None, "INVALID_OR_INCONCLUSIVE_CATEGORY"
+
+        spec_date, spec_err = validate_iso_date(observation.get("specimen_date"), "specimen_date")
+        if spec_err:
+            return None, spec_err
+        rep_date, rep_err = validate_iso_date(observation.get("report_date"), "report_date")
+        if rep_err:
+            return None, rep_err
+
+        src_doc_ref = (
+            str(observation["source_document_ref"]).strip()[:120]
+            if observation.get("source_document_ref") and str(observation["source_document_ref"]).strip()
+            else None
+        )
+        src_loinc = observation.get("source_loinc_code")
+        res_loinc = observation.get("resolved_loinc_code")
+        basis = observation.get("loinc_mapping_basis")
+        qual = observation.get("loinc_method_qualifier")
+        norm_val = observation.get("normalized_value")
+        norm_u = observation.get("normalized_unit")
+        is_abn = 1 if (
+            (metric_id == "egfr" and clin_cat in ("G3a", "G3b", "G4", "G5"))
+            or (metric_id == "uacr" and clin_cat in ("A2", "A3"))
+        ) else 0
+
+        obs_id = f"obs-{uuid.uuid4().hex[:16]}"
+        if src_doc_ref:
+            fp_input = f"{case_id}|{metric_id}|{val}|{eff_unit}|{spec_date or ''}|{rep_date or ''}|{src_loinc or ''}|{src_doc_ref}"
+        else:
+            fp_input = f"{obs_id}|{case_id}|{metric_id}|{val}|{eff_unit}"
+        dedup_fp = hashlib.sha256(fp_input.encode("utf-8")).hexdigest()
+        created_at = datetime.datetime.now(datetime.timezone.utc).isoformat()
+
+        conn = self._get_connection()
+        try:
+            cursor = conn.cursor()
+            if src_doc_ref:
+                cursor.execute(
+                    """
+                    SELECT * FROM longitudinal_kidney_observations
+                    WHERE case_id = ? AND dedup_fingerprint = ?
+                    LIMIT 1
+                    """,
+                    (case_id, dedup_fp),
+                )
+                existing = cursor.fetchone()
+                if existing:
+                    rec = dict(existing)
+                    rec["is_abnormal"] = bool(rec["is_abnormal"])
+                    rec["duplicate_detected"] = True
+                    return rec, "DUPLICATE_OBSERVATION"
+
+            cursor.execute(
+                """
+                INSERT INTO longitudinal_kidney_observations
+                (observation_id, case_id, metric_id, original_value, original_unit,
+                 normalized_value, normalized_unit, specimen_date, report_date,
+                 source_loinc_code, resolved_loinc_code, loinc_mapping_basis,
+                 loinc_method_qualifier, clinical_category, is_abnormal,
+                 source_document_ref, dedup_fingerprint, created_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    obs_id, case_id, metric_id, val, eff_unit,
+                    norm_val, norm_u, spec_date, rep_date,
+                    src_loinc, res_loinc, basis,
+                    qual, clin_cat, is_abn,
+                    src_doc_ref, dedup_fp, created_at,
+                ),
+            )
+            conn.commit()
+            return {
+                "observation_id": obs_id,
+                "case_id": case_id,
+                "metric_id": metric_id,
+                "original_value": val,
+                "original_unit": eff_unit,
+                "normalized_value": norm_val,
+                "normalized_unit": norm_u,
+                "specimen_date": spec_date,
+                "report_date": rep_date,
+                "source_loinc_code": src_loinc,
+                "resolved_loinc_code": res_loinc,
+                "loinc_mapping_basis": basis,
+                "loinc_method_qualifier": qual,
+                "clinical_category": clin_cat,
+                "is_abnormal": bool(is_abn),
+                "source_document_ref": src_doc_ref,
+                "created_at": created_at,
+                "duplicate_detected": False,
+            }, None
+        except Exception:
+            conn.rollback()
+            raise
+        finally:
+            conn.close()
+
+    def list_longitudinal_kidney_observations(
+        self,
+        case_id: str,
+        case_token: Optional[str],
+    ) -> tuple:
+        """Lists chronological kidney observations for an isolated case workspace."""
+        ok, err_code = self.verify_case_access(case_id, case_token)
+        if not ok:
+            return None, err_code
+        conn = self._get_connection()
+        try:
+            cursor = conn.cursor()
+            cursor.execute(
+                """
+                SELECT observation_id, case_id, metric_id, original_value, original_unit,
+                       normalized_value, normalized_unit, specimen_date, report_date,
+                       source_loinc_code, resolved_loinc_code, loinc_mapping_basis,
+                       loinc_method_qualifier, clinical_category, is_abnormal,
+                       source_document_ref, created_at
+                FROM longitudinal_kidney_observations
+                WHERE case_id = ?
+                ORDER BY COALESCE(specimen_date, '9999-99-99') ASC, created_at ASC, observation_id ASC
+                """,
+                (case_id,),
+            )
+            rows = []
+            for r in cursor.fetchall():
+                d = dict(r)
+                d["is_abnormal"] = bool(d["is_abnormal"])
+                rows.append(d)
+            return rows, None
+        finally:
+            conn.close()
+
+    def delete_longitudinal_kidney_observation(
+        self,
+        case_id: str,
+        observation_id: str,
+        case_token: Optional[str],
+    ) -> tuple:
+        """Deletes a single kidney observation owned by case_id."""
+        ok, err_code = self.verify_case_access(case_id, case_token)
+        if not ok:
+            return False, err_code
+        conn = self._get_connection()
+        try:
+            cursor = conn.cursor()
+            cursor.execute(
+                "DELETE FROM longitudinal_kidney_observations WHERE observation_id = ? AND case_id = ?",
+                (observation_id, case_id),
+            )
+            deleted = cursor.rowcount > 0
+            conn.commit()
+            if not deleted:
+                return False, "OBSERVATION_NOT_FOUND"
+            return True, None
         except Exception:
             conn.rollback()
             raise

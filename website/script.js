@@ -294,6 +294,7 @@ function mapBackendResponseToClientModel(data) {
             : f.status;
 
         return {
+            metricId: f.metric_id || null,
             name: f.biomarker_name,
             value: f.detected_value !== null ? f.detected_value : 'Inconclusive',
             unit: f.unit,
@@ -750,3 +751,152 @@ window.toggleFaq = function(element) {
     const item = element.parentElement;
     item.classList.toggle('active');
 };
+
+// =========================================================================
+// PHASE 4.2.4.5: LONGITUDINAL KIDNEY HISTORY (100% BACKEND-DRIVEN)
+// =========================================================================
+
+window.createLongitudinalCase = async function() {
+    try {
+        const res = await fetch(`${API_BASE_URL}/cases`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({})
+        });
+        const data = await res.json();
+        if (!res.ok) {
+            showToast(data.error?.message || 'Unable to create case workspace');
+            return;
+        }
+        document.getElementById('long-case-id').value = data.case_id;
+        document.getElementById('long-case-token').value = data.case_token;
+        showToast(`Created case ${data.case_id}`);
+        await window.loadLongitudinalKidneyHistory();
+    } catch {
+        showToast('Backend API unreachable for case creation');
+    }
+};
+
+window.saveCurrentKidneyFindingsToCase = async function() {
+    const caseId = document.getElementById('long-case-id')?.value.trim();
+    const token = document.getElementById('long-case-token')?.value.trim();
+    const specDate = document.getElementById('long-specimen-date')?.value.trim();
+    if (!caseId || !token) {
+        showToast('Case ID and Case Token are required');
+        return;
+    }
+    if (!specDate) {
+        showToast('Explicit Specimen Collection Date (YYYY-MM-DD) is required');
+        return;
+    }
+    if (!currentAnalysis || !Array.isArray(currentAnalysis.detectedBiomarkers)) {
+        showToast('Analyze a report with eGFR or uACR first');
+        return;
+    }
+    const kidneyFindings = currentAnalysis.detectedBiomarkers.filter(
+        m => (m.metricId === 'egfr' || m.metricId === 'uacr') && m.clinicalCategory
+    );
+    if (kidneyFindings.length === 0) {
+        showToast('No conclusive eGFR or uACR findings in current report');
+        return;
+    }
+    const observations = kidneyFindings.map(m => ({
+        metric_id: m.metricId,
+        original_value: m.value,
+        original_unit: m.unit,
+        specimen_date: specDate,
+        source_loinc_code: m.sourceLoincCode || null,
+        resolved_loinc_code: m.resolvedLoincCode || null,
+        loinc_mapping_basis: m.loincMappingBasis || null,
+        loinc_method_qualifier: m.loincMethodQualifier || null,
+        clinical_category: m.clinicalCategory
+    }));
+    try {
+        const res = await fetch(`${API_BASE_URL}/cases/${encodeURIComponent(caseId)}/observations`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', 'X-Case-Token': token },
+            body: JSON.stringify({ observations })
+        });
+        const data = await res.json();
+        if (!res.ok) {
+            showToast(data.error?.message || 'Unable to save kidney observations');
+            return;
+        }
+        showToast(`Saved ${data.added_count} observation(s)`);
+        await window.loadLongitudinalKidneyHistory();
+    } catch {
+        showToast('Unable to save observations to backend');
+    }
+};
+
+window.loadLongitudinalKidneyHistory = async function() {
+    const caseId = document.getElementById('long-case-id')?.value.trim();
+    const token = document.getElementById('long-case-token')?.value.trim();
+    if (!caseId || !token) return;
+    try {
+        const res = await fetch(`${API_BASE_URL}/cases/${encodeURIComponent(caseId)}/kidney-history`, {
+            headers: { 'X-Case-Token': token }
+        });
+        const data = await res.json();
+        if (!res.ok) {
+            showToast(data.error?.message || 'Unable to load kidney history');
+            return;
+        }
+        renderLongitudinalKidneyHistory(data.observations || [], data.chronicity_evaluation || null);
+    } catch {
+        showToast('Unable to fetch longitudinal kidney history');
+    }
+};
+
+function renderLongitudinalKidneyHistory(observations, evaluation) {
+    const emptyEl = document.getElementById('longitudinal-empty-state');
+    const sumEl = document.getElementById('longitudinal-summary-box');
+    const egfrEl = document.getElementById('longitudinal-egfr-box');
+    const uacrEl = document.getElementById('longitudinal-uacr-box');
+    if (!emptyEl || !sumEl || !egfrEl || !uacrEl) return;
+
+    if (!evaluation || observations.length === 0) {
+        emptyEl.classList.remove('hidden');
+        sumEl.classList.add('hidden');
+        egfrEl.classList.add('hidden');
+        uacrEl.classList.add('hidden');
+        return;
+    }
+
+    emptyEl.classList.add('hidden');
+    sumEl.classList.remove('hidden');
+    const egfrEv = evaluation.egfr_evidence || {};
+    const uacrEv = evaluation.uacr_evidence || {};
+    sumEl.innerHTML = `
+        <div class="badge badge-neutral" style="display:block; white-space:normal; padding:0.75rem;">
+            <strong>Overall Evidence Status:</strong> ${escapeHtml(evaluation.overall_status)}<br>
+            <span>${escapeHtml(evaluation.summary_statement)}</span><br>
+            <small class="text-muted">Observations: ${evaluation.total_observations} | Earliest: ${escapeHtml(evaluation.earliest_valid_observation || 'N/A')} | Latest: ${escapeHtml(evaluation.latest_valid_observation || 'N/A')} | Span: ${evaluation.time_span_days !== null ? evaluation.time_span_days + ' days' : 'N/A'}</small><br>
+            <small class="text-muted">eGFR Persistence: ${escapeHtml(egfrEv.status || 'N/A')} | uACR Persistence: ${escapeHtml(uacrEv.status || 'N/A')}</small>
+        </div>
+    `;
+
+    const egfrObs = observations.filter(o => o.metric_id === 'egfr');
+    if (egfrObs.length > 0) {
+        egfrEl.classList.remove('hidden');
+        const trText = (egfrEv.trend && egfrEv.trend.comparable)
+            ? `Descriptive Change: ${egfrEv.trend.absolute_change} ${egfrEv.trend.unit}` + (egfrEv.trend.percent_change !== null ? ` (${egfrEv.trend.percent_change}%)` : '')
+            : (egfrEv.trend?.reason || 'Single observation');
+        egfrEl.innerHTML = `<h5>eGFR History (${escapeHtml(trText)})</h5>` +
+            `<ul class="rec-bullet-list">${egfrObs.map(o => `<li>${escapeHtml(o.specimen_date || 'Undated')}: <strong>${o.original_value} ${escapeHtml(o.original_unit)}</strong> — KDIGO ${escapeHtml(o.clinical_category || '')}</li>`).join('')}</ul>`;
+    } else {
+        egfrEl.classList.add('hidden');
+    }
+
+    const uacrObs = observations.filter(o => o.metric_id === 'uacr');
+    if (uacrObs.length > 0) {
+        uacrEl.classList.remove('hidden');
+        const trText = (uacrEv.trend && uacrEv.trend.comparable)
+            ? `Descriptive Change: ${uacrEv.trend.absolute_change} ${uacrEv.trend.unit}` + (uacrEv.trend.percent_change !== null ? ` (${uacrEv.trend.percent_change}%)` : '')
+            : (uacrEv.trend?.reason || 'Single observation');
+        uacrEl.innerHTML = `<h5>uACR History (${escapeHtml(trText)})</h5>` +
+            `<ul class="rec-bullet-list">${uacrObs.map(o => `<li>${escapeHtml(o.specimen_date || 'Undated')}: <strong>${o.original_value} ${escapeHtml(o.original_unit)}</strong> — KDIGO ${escapeHtml(o.clinical_category || '')} (${o.source_loinc_code ? 'Source LOINC ' + escapeHtml(o.source_loinc_code) : 'Mapped LOINC ' + escapeHtml(o.resolved_loinc_code || '')})</li>`).join('')}</ul>`;
+    } else {
+        uacrEl.classList.add('hidden');
+    }
+}
