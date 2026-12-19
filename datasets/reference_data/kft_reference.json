@@ -558,6 +558,78 @@
           "method_qualifier": "Detection limit <= 20 mg/L",
           "compatible_units": ["mg/g"],
           "mapping_role": "METHOD_SPECIFIC_MASS_RATIO"
+        },
+        {
+          "loinc_code": "30000-4",
+          "long_common_name": "Microalbumin/Creatinine [Ratio] in Urine by Detection limit <= 20 mg/L",
+          "property": "Ratio",
+          "method_qualifier": "Detection limit <= 20 mg/L",
+          "compatible_units": ["mg/mmol"],
+          "mapping_role": "METHOD_SPECIFIC_RATIO"
+        },
+        {
+          "loinc_code": "77253-3",
+          "long_common_name": "Microalbumin/Creatinine [Ratio] in Urine by Detection limit <= 1.0 mg/L",
+          "property": "Ratio",
+          "method_qualifier": "Detection limit <= 1.0 mg/L",
+          "compatible_units": ["mg/mmol"],
+          "mapping_role": "METHOD_SPECIFIC_RATIO"
+        }
+      ],
+      "excluded_loinc_codes": [
+        {
+          "loinc_code": "89998-9",
+          "long_common_name": "Microalbumin/Creatinine [Ratio] in Urine by Detection limit <= 3.0 mg/L",
+          "exclusion_category": "UNSUPPORTED_UNIT_SYSTEM",
+          "exclusion_reason": "Verified example UCUM unit is mg/mol{creat}; mg/mol is not supported by the current spot-uACR evaluator and must not be silently mapped to mg/mmol."
+        },
+        {
+          "loinc_code": "30001-2",
+          "long_common_name": "Microalbumin/Creatinine [Ratio] in Urine by Test strip",
+          "exclusion_category": "SEMI_QUANTITATIVE_TEST_STRIP",
+          "exclusion_reason": "Semi-quantitative test-strip measurement cannot be evaluated as quantitative mg/g or mg/mmol KDIGO A1-A3."
+        },
+        {
+          "loinc_code": "20621-9",
+          "long_common_name": "Albumin/Creatinine [Mass Ratio] in Urine by Test strip",
+          "exclusion_category": "SEMI_QUANTITATIVE_TEST_STRIP",
+          "exclusion_reason": "Semi-quantitative test-strip measurement cannot be evaluated as quantitative mg/g or mg/mmol KDIGO A1-A3."
+        },
+        {
+          "loinc_code": "13705-9",
+          "long_common_name": "Albumin/Creatinine [Mass Ratio] in 24-hour Urine",
+          "exclusion_category": "TIMED_URINE_COLLECTION_24H",
+          "exclusion_reason": "24-hour timed urine collection is outside spot-urine uACR evaluation scope."
+        },
+        {
+          "loinc_code": "14958-3",
+          "long_common_name": "Microalbumin/Creatinine [Mass Ratio] in 24-hour Urine",
+          "exclusion_category": "TIMED_URINE_COLLECTION_24H",
+          "exclusion_reason": "24-hour timed urine collection is outside spot-urine uACR evaluation scope."
+        },
+        {
+          "loinc_code": "77254-1",
+          "long_common_name": "Microalbumin/Creatinine [Ratio] in 24-hour Urine by Detection limit <= 1.0 mg/L",
+          "exclusion_category": "TIMED_URINE_COLLECTION_24H",
+          "exclusion_reason": "24-hour timed urine collection is outside spot-urine uACR evaluation scope."
+        },
+        {
+          "loinc_code": "59159-4",
+          "long_common_name": "Microalbumin/Creatinine [Ratio] in 24-hour Urine",
+          "exclusion_category": "TIMED_URINE_COLLECTION_24H",
+          "exclusion_reason": "24-hour timed urine collection is outside spot-urine uACR evaluation scope."
+        },
+        {
+          "loinc_code": "76401-9",
+          "long_common_name": "Albumin/Creatinine [Ratio] in 24-hour Urine",
+          "exclusion_category": "TIMED_URINE_COLLECTION_24H",
+          "exclusion_reason": "24-hour timed urine collection is outside spot-urine uACR evaluation scope."
+        },
+        {
+          "loinc_code": "44292-1",
+          "long_common_name": "Microalbumin/Creatinine [Mass Ratio] in 12-hour Urine",
+          "exclusion_category": "TIMED_URINE_COLLECTION_12H",
+          "exclusion_reason": "12-hour timed urine collection is outside spot-urine uACR evaluation scope."
         }
       ],
       "aliases": [

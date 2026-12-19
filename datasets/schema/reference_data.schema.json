@@ -139,6 +139,28 @@
               }
             }
           },
+          "excluded_loinc_codes": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "loinc_code",
+                "long_common_name",
+                "exclusion_category",
+                "exclusion_reason"
+              ],
+              "additionalProperties": false,
+              "properties": {
+                "loinc_code": {
+                  "type": "string",
+                  "pattern": "^[0-9]{3,5}-[0-9]$"
+                },
+                "long_common_name": { "type": "string" },
+                "exclusion_category": { "type": "string" },
+                "exclusion_reason": { "type": "string" }
+              }
+            }
+          },
           "aliases": {
             "type": "array",
             "items": { "type": "string" }

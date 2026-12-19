@@ -272,6 +272,20 @@ class SQLClinicalRepository(ClinicalRepository):
                 )
             """)
 
+            # 9c. excluded_loinc_mappings (Explicitly excluded LOINC codes & reasons)
+            cursor.execute("""
+                CREATE TABLE IF NOT EXISTS excluded_loinc_mappings (
+                    exclusion_id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    metric_id TEXT NOT NULL,
+                    loinc_code TEXT NOT NULL,
+                    long_common_name TEXT NOT NULL,
+                    exclusion_category TEXT NOT NULL,
+                    exclusion_reason TEXT NOT NULL,
+                    FOREIGN KEY (metric_id) REFERENCES lab_metrics(metric_id) ON DELETE CASCADE,
+                    CONSTRAINT uq_excluded_metric_loinc UNIQUE (metric_id, loinc_code)
+                )
+            """)
+
             # 10. Clinical Protocols & Mappings (Preserved)
             cursor.execute("""
                 CREATE TABLE IF NOT EXISTS clinical_protocols (
@@ -684,13 +698,42 @@ class SQLClinicalRepository(ClinicalRepository):
                 """, (code_only,))
                 mrow = cursor.fetchone()
                 if mrow:
+                    basis = (
+                        "SOURCE_REPORTED_CODE_WITH_METHOD"
+                        if mrow["method_qualifier"]
+                        else "SOURCE_REPORTED_CODE"
+                    )
                     return {
                         "metric_id": mrow["metric_id"],
                         "loinc_code": mrow["loinc_code"],
+                        "source_loinc_code": mrow["loinc_code"],
+                        "resolved_loinc_code": mrow["loinc_code"],
+                        "loinc_mapping_basis": basis,
                         "method_qualifier": mrow["method_qualifier"],
                         "compatible_units": json.loads(mrow["compatible_units_json"]),
                         "mapping_role": mrow["mapping_role"],
                         "matched_by": "loinc_code",
+                    }
+
+                cursor.execute("""
+                    SELECT metric_id, loinc_code, long_common_name, exclusion_category, exclusion_reason
+                    FROM excluded_loinc_mappings
+                    WHERE LOWER(loinc_code) = ?
+                    LIMIT 1
+                """, (code_only,))
+                ex_row = cursor.fetchone()
+                if ex_row:
+                    return {
+                        "metric_id": None,
+                        "excluded": True,
+                        "loinc_code": None,
+                        "source_loinc_code": ex_row["loinc_code"],
+                        "resolved_loinc_code": None,
+                        "loinc_mapping_basis": "UNSUPPORTED",
+                        "long_common_name": ex_row["long_common_name"],
+                        "exclusion_category": ex_row["exclusion_category"],
+                        "exclusion_reason": ex_row["exclusion_reason"],
+                        "matched_by": "excluded_loinc_code",
                     }
 
             cursor.execute("""
@@ -705,6 +748,9 @@ class SQLClinicalRepository(ClinicalRepository):
                 return {
                     "metric_id": lcn_row["metric_id"],
                     "loinc_code": lcn_row["loinc_code"],
+                    "source_loinc_code": None,
+                    "resolved_loinc_code": lcn_row["loinc_code"],
+                    "loinc_mapping_basis": "SOURCE_DISPLAY_NAME",
                     "method_qualifier": lcn_row["method_qualifier"],
                     "compatible_units": json.loads(lcn_row["compatible_units_json"]),
                     "mapping_role": lcn_row["mapping_role"],
@@ -718,6 +764,7 @@ class SQLClinicalRepository(ClinicalRepository):
                 LIMIT 1
             """, (cleaned, cleaned, cleaned))
             row = cursor.fetchone()
+            matched_by_loinc = bool(row and row["loinc_code"] and row["loinc_code"].lower() == cleaned)
             if not row:
                 cursor.execute("""
                     SELECT m.metric_id, m.canonical_name, m.loinc_code
@@ -731,10 +778,13 @@ class SQLClinicalRepository(ClinicalRepository):
                 return {
                     "metric_id": row["metric_id"],
                     "loinc_code": row["loinc_code"],
+                    "source_loinc_code": row["loinc_code"] if matched_by_loinc else None,
+                    "resolved_loinc_code": row["loinc_code"],
+                    "loinc_mapping_basis": "SOURCE_REPORTED_CODE" if matched_by_loinc else "LABEL_AND_UNIT_INFERENCE",
                     "method_qualifier": None,
                     "compatible_units": None,
                     "mapping_role": "ALIAS_OR_NAME",
-                    "matched_by": "alias_or_name",
+                    "matched_by": "loinc_code" if matched_by_loinc else "alias_or_name",
                 }
             return None
         finally:
@@ -951,7 +1001,8 @@ class SQLClinicalRepository(ClinicalRepository):
             "risk_thresholds": 0,
             "unit_conversions": 0,
             "clinical_contexts": 0,
-            "loinc_mappings": 0
+            "loinc_mappings": 0,
+            "excluded_loinc_mappings": 0
         }
         try:
             cursor = conn.cursor()
@@ -973,6 +1024,7 @@ class SQLClinicalRepository(ClinicalRepository):
                         "metric_unit_conversions",
                         "metric_clinical_context",
                         "metric_loinc_mappings",
+                        "excluded_loinc_mappings",
                     ):
                         cursor.execute(f"DELETE FROM {child_table} WHERE metric_id = ?", (mid,))
                     cursor.execute("""
@@ -1119,6 +1171,18 @@ class SQLClinicalRepository(ClinicalRepository):
                         lm.get("method_qualifier"), lm["compatible_units_json"], lm["mapping_role"]
                     ))
                     counts["loinc_mappings"] += 1
+
+                # 11. Excluded LOINC Mappings
+                for ex in parsed.get("excluded_loinc_codes", []):
+                    cursor.execute("""
+                        INSERT OR REPLACE INTO excluded_loinc_mappings
+                        (metric_id, loinc_code, long_common_name, exclusion_category, exclusion_reason)
+                        VALUES (?, ?, ?, ?, ?)
+                    """, (
+                        ex["metric_id"], ex["loinc_code"], ex["long_common_name"],
+                        ex["exclusion_category"], ex["exclusion_reason"]
+                    ))
+                    counts["excluded_loinc_mappings"] += 1
 
             conn.commit()
             return counts

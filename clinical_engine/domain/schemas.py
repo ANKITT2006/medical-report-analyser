@@ -56,12 +56,28 @@ try:
         INCONCLUSIVE_MISSING_CONTEXT = "INCONCLUSIVE_MISSING_CONTEXT"
         CONFLICTING_THRESHOLDS = "CONFLICTING_THRESHOLDS"
 
+    class LoincMappingBasis(str, Enum):
+        SOURCE_REPORTED_CODE = "SOURCE_REPORTED_CODE"
+        SOURCE_REPORTED_CODE_WITH_METHOD = "SOURCE_REPORTED_CODE_WITH_METHOD"
+        SOURCE_DISPLAY_NAME = "SOURCE_DISPLAY_NAME"
+        LABEL_AND_UNIT_INFERENCE = "LABEL_AND_UNIT_INFERENCE"
+        UNSUPPORTED = "UNSUPPORTED"
+        UNRESOLVED = "UNRESOLVED"
+
     class GestationalApplicabilityType(str, Enum):
         UNAFFECTED = "UNAFFECTED"
         PHYSIOLOGICAL_SHIFT = "PHYSIOLOGICAL_SHIFT"
         METHODOLOGY_CONTRAINDICATED = "METHODOLOGY_CONTRAINDICATED"
         TRIMESTER_STRATIFIED = "TRIMESTER_STRATIFIED"
         UNKNOWN = "UNKNOWN"
+
+    class LoincMappingBasis(str, Enum):
+        SOURCE_REPORTED_CODE = "SOURCE_REPORTED_CODE"
+        SOURCE_REPORTED_CODE_WITH_METHOD = "SOURCE_REPORTED_CODE_WITH_METHOD"
+        SOURCE_DISPLAY_NAME = "SOURCE_DISPLAY_NAME"
+        LABEL_AND_UNIT_INFERENCE = "LABEL_AND_UNIT_INFERENCE"
+        UNSUPPORTED = "UNSUPPORTED"
+        UNRESOLVED = "UNRESOLVED"
 
     # =========================================================================
     # PHASE 3 INGESTION & NORMALIZATION STATUS ENUMS
@@ -271,6 +287,9 @@ try:
         canonical_metric_id: Optional[str] = None
         canonical_biomarker_name: Optional[str] = None
         loinc_code: Optional[str] = None
+        source_loinc_code: Optional[str] = None
+        resolved_loinc_code: Optional[str] = None
+        loinc_mapping_basis: Optional[str] = None
         loinc_method_qualifier: Optional[str] = None
 
         # Normalized Measurements
@@ -572,6 +591,9 @@ try:
         conversion_applied: Optional[Dict[str, Any]] = None
         clinical_category: Optional[str] = None
         loinc_code: Optional[str] = None
+        source_loinc_code: Optional[str] = None
+        resolved_loinc_code: Optional[str] = None
+        loinc_mapping_basis: Optional[str] = None
         loinc_method_qualifier: Optional[str] = None
 
         def to_dict(self) -> Dict[str, Any]:
@@ -653,12 +675,28 @@ except ImportError:
         INCONCLUSIVE_MISSING_CONTEXT = "INCONCLUSIVE_MISSING_CONTEXT"
         CONFLICTING_THRESHOLDS = "CONFLICTING_THRESHOLDS"
 
+    class LoincMappingBasis(str, Enum):
+        SOURCE_REPORTED_CODE = "SOURCE_REPORTED_CODE"
+        SOURCE_REPORTED_CODE_WITH_METHOD = "SOURCE_REPORTED_CODE_WITH_METHOD"
+        SOURCE_DISPLAY_NAME = "SOURCE_DISPLAY_NAME"
+        LABEL_AND_UNIT_INFERENCE = "LABEL_AND_UNIT_INFERENCE"
+        UNSUPPORTED = "UNSUPPORTED"
+        UNRESOLVED = "UNRESOLVED"
+
     class GestationalApplicabilityType(str, Enum):
         UNAFFECTED = "UNAFFECTED"
         PHYSIOLOGICAL_SHIFT = "PHYSIOLOGICAL_SHIFT"
         METHODOLOGY_CONTRAINDICATED = "METHODOLOGY_CONTRAINDICATED"
         TRIMESTER_STRATIFIED = "TRIMESTER_STRATIFIED"
         UNKNOWN = "UNKNOWN"
+
+    class LoincMappingBasis(str, Enum):
+        SOURCE_REPORTED_CODE = "SOURCE_REPORTED_CODE"
+        SOURCE_REPORTED_CODE_WITH_METHOD = "SOURCE_REPORTED_CODE_WITH_METHOD"
+        SOURCE_DISPLAY_NAME = "SOURCE_DISPLAY_NAME"
+        LABEL_AND_UNIT_INFERENCE = "LABEL_AND_UNIT_INFERENCE"
+        UNSUPPORTED = "UNSUPPORTED"
+        UNRESOLVED = "UNRESOLVED"
 
     # =========================================================================
     # PHASE 3 INGESTION & NORMALIZATION STATUS ENUMS
@@ -864,6 +902,9 @@ except ImportError:
         canonical_metric_id: Optional[str] = None
         canonical_biomarker_name: Optional[str] = None
         loinc_code: Optional[str] = None
+        source_loinc_code: Optional[str] = None
+        resolved_loinc_code: Optional[str] = None
+        loinc_mapping_basis: Optional[str] = None
         loinc_method_qualifier: Optional[str] = None
 
         # Normalized Measurements
@@ -1141,6 +1182,9 @@ except ImportError:
         conversion_applied: Optional[Dict[str, Any]] = None
         clinical_category: Optional[str] = None
         loinc_code: Optional[str] = None
+        source_loinc_code: Optional[str] = None
+        resolved_loinc_code: Optional[str] = None
+        loinc_mapping_basis: Optional[str] = None
         loinc_method_qualifier: Optional[str] = None
 
         def to_dict(self) -> Dict[str, Any]:

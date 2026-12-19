@@ -104,7 +104,29 @@ class CanonicalBiomarkerResolver:
                 if len(loinc_rows) == 1:
                     matched = loinc_rows[0]
                     matched["compatible_units"] = json.loads(matched.pop("compatible_units_json"))
+                    matched["source_loinc_code"] = matched["loinc_code"]
+                    matched["resolved_loinc_code"] = matched["loinc_code"]
+                    matched["loinc_mapping_basis"] = (
+                        "SOURCE_REPORTED_CODE_WITH_METHOD"
+                        if matched.get("method_qualifier")
+                        else "SOURCE_REPORTED_CODE"
+                    )
                     return matched, BiomarkerResolutionStatus.RESOLVED, None
+
+                cursor.execute("""
+                    SELECT loinc_code, long_common_name, exclusion_category, exclusion_reason
+                    FROM excluded_loinc_mappings
+                    WHERE LOWER(loinc_code) = ?
+                    LIMIT 1
+                """, (code_only,))
+                ex_row = cursor.fetchone()
+                if ex_row:
+                    return (
+                        None,
+                        BiomarkerResolutionStatus.UNKNOWN,
+                        f"Unsupported LOINC {ex_row['loinc_code']} ({ex_row['long_common_name']}): "
+                        f"{ex_row['exclusion_reason']}",
+                    )
 
             cursor.execute("""
                 SELECT m.metric_id, m.canonical_name, m.standard_unit,
@@ -118,6 +140,9 @@ class CanonicalBiomarkerResolver:
             if len(lcn_rows) == 1:
                 matched = lcn_rows[0]
                 matched["compatible_units"] = json.loads(matched.pop("compatible_units_json"))
+                matched["source_loinc_code"] = None
+                matched["resolved_loinc_code"] = matched["loinc_code"]
+                matched["loinc_mapping_basis"] = "SOURCE_DISPLAY_NAME"
                 return matched, BiomarkerResolutionStatus.RESOLVED, None
 
             # 1. Check exact match on metric_id, canonical_name, or LOINC code
@@ -127,6 +152,11 @@ class CanonicalBiomarkerResolver:
                 WHERE LOWER(metric_id) = ? OR LOWER(canonical_name) = ? OR LOWER(loinc_code) = ?
             """, (normalized_query, normalized_query, normalized_query))
             direct_matches = [dict(r) for r in cursor.fetchall()]
+            for dm in direct_matches:
+                is_code = bool(dm.get("loinc_code") and dm["loinc_code"].lower() == normalized_query)
+                dm["source_loinc_code"] = dm["loinc_code"] if is_code else None
+                dm["resolved_loinc_code"] = dm.get("loinc_code")
+                dm["loinc_mapping_basis"] = "SOURCE_REPORTED_CODE" if is_code else "LABEL_AND_UNIT_INFERENCE"
 
             # 2. Check match in metric_aliases
             cursor.execute("""
@@ -136,6 +166,10 @@ class CanonicalBiomarkerResolver:
                 WHERE LOWER(a.alias) = ?
             """, (normalized_query,))
             alias_matches = [dict(r) for r in cursor.fetchall()]
+            for am in alias_matches:
+                am["source_loinc_code"] = None
+                am["resolved_loinc_code"] = am.get("loinc_code")
+                am["loinc_mapping_basis"] = "LABEL_AND_UNIT_INFERENCE"
 
             # Combine matches deduplicated by metric_id
             combined: Dict[str, Dict[str, Any]] = {}
@@ -469,6 +503,11 @@ class ObservationNormalizer:
             else:
                 normalized.ingestion_status = IngestionStatus.UNKNOWN_BIOMARKER
             msg = bio_expl or f"Biomarker resolution status: {bio_status.value}."
+            loinc_m = re.match(r"^(\d{3,5}-\d)(?:\s*\(.*\))?$", (raw_obs.raw_label or "").strip())
+            if loinc_m:
+                normalized.source_loinc_code = loinc_m.group(1)
+            normalized.resolved_loinc_code = None
+            normalized.loinc_mapping_basis = "UNSUPPORTED" if "Unsupported LOINC" in msg else "UNRESOLVED"
             normalized.validation_messages.append(msg)
             normalized.inconclusive_reason = msg
             return normalized
@@ -477,6 +516,9 @@ class ObservationNormalizer:
         normalized.canonical_metric_id = bio_dict["metric_id"]
         normalized.canonical_biomarker_name = bio_dict["canonical_name"]
         normalized.loinc_code = bio_dict["loinc_code"]
+        normalized.source_loinc_code = bio_dict.get("source_loinc_code")
+        normalized.resolved_loinc_code = bio_dict.get("resolved_loinc_code") or bio_dict["loinc_code"]
+        normalized.loinc_mapping_basis = bio_dict.get("loinc_mapping_basis") or "LABEL_AND_UNIT_INFERENCE"
         normalized.loinc_method_qualifier = bio_dict.get("method_qualifier")
         if bio_dict.get("method_qualifier"):
             normalized.validation_messages.append(
@@ -558,6 +600,9 @@ class ObservationNormalizer:
         ):
             # Text alias (e.g., 'Urine ACR') in mg/mmol maps to unit-compatible uACR LOINC 32294-1
             normalized.loinc_code = "32294-1"
+            normalized.resolved_loinc_code = "32294-1"
+            normalized.source_loinc_code = None
+            normalized.loinc_mapping_basis = "LABEL_AND_UNIT_INFERENCE"
 
         # 7. Check if incoming unit is already the standard unit
         if norm_incoming_unit.strip() == standard_unit.strip():

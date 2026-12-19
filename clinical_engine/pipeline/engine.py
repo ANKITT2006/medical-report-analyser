@@ -9,7 +9,7 @@ Features:
 """
 
 import math
-from typing import List, Dict, Set, Optional
+from typing import Any, List, Dict, Set, Optional
 from clinical_engine.storage.repository import ClinicalRepository
 from clinical_engine.pipeline.parser import ClinicalReportParser, ParsedObservation
 from clinical_engine.pipeline.converters import convert_laboratory_value
@@ -64,6 +64,8 @@ class DiagnosticEngine:
         patient: PatientContext,
         source_loinc_code: Optional[str] = None,
         loinc_method_qualifier: Optional[str] = None,
+        resolved_loinc_code: Optional[str] = None,
+        loinc_mapping_basis: Optional[str] = None,
     ) -> ClinicalFinding:
         """
         Contextually evaluates a single observation:
@@ -102,8 +104,31 @@ class DiagnosticEngine:
             )
             selection = IntervalSelectionResult(is_conclusive=True, interval=inv)
 
-        # Handle unknown biomarker
+        # Handle unknown or explicitly excluded biomarker/LOINC
         if selection.inconclusive_code == "UNKNOWN_BIOMARKER":
+            if hasattr(self.repository, "resolve_metric_details"):
+                ex_details = self.repository.resolve_metric_details(raw_label)
+                if ex_details and ex_details.get("excluded"):
+                    return ClinicalFinding(
+                        metric_id="excluded_loinc",
+                        biomarker_name=raw_label,
+                        category="KFT",
+                        detected_value=detected_val,
+                        unit=raw_unit or "N/A",
+                        reference_range_text="Unsupported LOINC",
+                        status=MetricStatus.INCONCLUSIVE,
+                        severity=SeverityLevel.INCONCLUSIVE,
+                        gauge_percent=50,
+                        is_abnormal=False,
+                        is_critical=False,
+                        clinical_note=(
+                            f"Unsupported LOINC {ex_details['source_loinc_code']} "
+                            f"({ex_details['long_common_name']}): {ex_details['exclusion_reason']}"
+                        ),
+                        source_loinc_code=ex_details["source_loinc_code"],
+                        resolved_loinc_code=None,
+                        loinc_mapping_basis="UNSUPPORTED",
+                    )
             return ClinicalFinding(
                 metric_id="unknown_metric",
                 biomarker_name=raw_label,
@@ -116,7 +141,8 @@ class DiagnosticEngine:
                 gauge_percent=50,
                 is_abnormal=False,
                 is_critical=False,
-                clinical_note="Biomarker not indexed in active clinical knowledge database."
+                clinical_note="Biomarker not indexed in active clinical knowledge database.",
+                loinc_mapping_basis="UNRESOLVED",
             )
 
         # Handle inconclusive demographic or pregnancy halt
@@ -170,6 +196,8 @@ class DiagnosticEngine:
                         raw_label, detected_val, raw_unit, patient,
                         source_loinc_code=source_loinc_code,
                         loinc_method_qualifier=loinc_method_qualifier,
+                        resolved_loinc_code=resolved_loinc_code,
+                        loinc_mapping_basis=loinc_mapping_basis,
                     )
 
             return ClinicalFinding(
@@ -1217,18 +1245,28 @@ class DiagnosticEngine:
         patient: PatientContext,
         source_loinc_code: Optional[str] = None,
         loinc_method_qualifier: Optional[str] = None,
+        resolved_loinc_code: Optional[str] = None,
+        loinc_mapping_basis: Optional[str] = None,
     ) -> ClinicalFinding:
         """
         Evaluates Urine Albumin-to-Creatinine Ratio (uACR) using KDIGO 2024
         A1-A3 albuminuria categories in native units (mg/g or mg/mmol)
-        for supported non-pregnant adults (18-120 years), preserving incoming
-        verified LOINC code (9318-7, 32294-1, or method-specific 14959-1)
-        and method qualifier metadata.
+        for supported non-pregnant adults (18-120 years), preserving distinct
+        source-reported vs system-resolved LOINC provenance and method qualifiers.
         """
         loinc_details = None
         if hasattr(self.repository, "resolve_metric_details"):
             loinc_details = self.repository.resolve_metric_details(source_loinc_code or raw_label)
-        effective_loinc = source_loinc_code or (loinc_details["loinc_code"] if loinc_details else "9318-7")
+        eff_source_loinc = source_loinc_code if source_loinc_code is not None else (
+            loinc_details.get("source_loinc_code") if loinc_details else None
+        )
+        eff_resolved_loinc = resolved_loinc_code or source_loinc_code or (
+            loinc_details.get("resolved_loinc_code") if loinc_details else "9318-7"
+        )
+        eff_basis = loinc_mapping_basis or (
+            loinc_details.get("loinc_mapping_basis") if loinc_details else "LABEL_AND_UNIT_INFERENCE"
+        )
+        effective_loinc = eff_resolved_loinc
         effective_qualifier = (
             loinc_method_qualifier
             if loinc_method_qualifier is not None
@@ -1241,6 +1279,9 @@ class DiagnosticEngine:
         )
         if ctx_halt is not None:
             ctx_halt.loinc_code = effective_loinc
+            ctx_halt.source_loinc_code = eff_source_loinc
+            ctx_halt.resolved_loinc_code = eff_resolved_loinc
+            ctx_halt.loinc_mapping_basis = eff_basis
             ctx_halt.loinc_method_qualifier = effective_qualifier
             return ctx_halt
 
@@ -1259,6 +1300,9 @@ class DiagnosticEngine:
                 is_critical=False,
                 clinical_note=f"Invalid or non-numeric value for '{raw_label}'.",
                 loinc_code=effective_loinc,
+                source_loinc_code=eff_source_loinc,
+                resolved_loinc_code=eff_resolved_loinc,
+                loinc_mapping_basis=eff_basis,
                 loinc_method_qualifier=effective_qualifier,
             )
         if not raw_unit or not str(raw_unit).strip():
@@ -1276,6 +1320,9 @@ class DiagnosticEngine:
                 is_critical=False,
                 clinical_note=f"Missing unit for '{raw_label}'. Supported units are 'mg/g' and 'mg/mmol'.",
                 loinc_code=effective_loinc,
+                source_loinc_code=eff_source_loinc,
+                resolved_loinc_code=eff_resolved_loinc,
+                loinc_mapping_basis=eff_basis,
                 loinc_method_qualifier=effective_qualifier,
             )
 
@@ -1301,6 +1348,9 @@ class DiagnosticEngine:
                     "Urine albumin concentration alone (e.g., mg/L) cannot be evaluated as uACR."
                 ),
                 loinc_code=effective_loinc,
+                source_loinc_code=eff_source_loinc,
+                resolved_loinc_code=eff_resolved_loinc,
+                loinc_mapping_basis="UNSUPPORTED",
                 loinc_method_qualifier=effective_qualifier,
             )
 
@@ -1322,11 +1372,15 @@ class DiagnosticEngine:
                     f"(normalized: '{effective_unit}'). Compatible unit(s): {', '.join(compat_units)}."
                 ),
                 loinc_code=effective_loinc,
+                source_loinc_code=eff_source_loinc,
+                resolved_loinc_code=None,
+                loinc_mapping_basis="UNSUPPORTED",
                 loinc_method_qualifier=effective_qualifier,
             )
 
-        if compat_units is None and effective_unit == "mg/mmol" and source_loinc_code is None:
+        if compat_units is None and effective_unit == "mg/mmol" and eff_source_loinc is None:
             effective_loinc = "32294-1"
+            eff_resolved_loinc = "32294-1"
 
         conv_info: Optional[Dict[str, Any]] = None
         if effective_unit == "mg/g":
@@ -1442,6 +1496,9 @@ class DiagnosticEngine:
             conversion_applied=conv_info,
             clinical_category=a_code,
             loinc_code=effective_loinc,
+            source_loinc_code=eff_source_loinc,
+            resolved_loinc_code=eff_resolved_loinc,
+            loinc_mapping_basis=eff_basis,
             loinc_method_qualifier=effective_qualifier,
         )
 
@@ -1600,12 +1657,20 @@ class DiagnosticEngine:
                 detected_val=eval_val,
                 raw_unit=eval_unit,
                 patient=patient,
-                source_loinc_code=obs.loinc_code,
+                source_loinc_code=obs.source_loinc_code,
                 loinc_method_qualifier=obs.loinc_method_qualifier,
+                resolved_loinc_code=obs.resolved_loinc_code or obs.loinc_code,
+                loinc_mapping_basis=obs.loinc_mapping_basis,
             )
 
             if finding.loinc_code is None and obs.loinc_code is not None:
                 finding.loinc_code = obs.loinc_code
+            if finding.source_loinc_code is None and obs.source_loinc_code is not None:
+                finding.source_loinc_code = obs.source_loinc_code
+            if finding.resolved_loinc_code is None and (obs.resolved_loinc_code or obs.loinc_code):
+                finding.resolved_loinc_code = obs.resolved_loinc_code or obs.loinc_code
+            if finding.loinc_mapping_basis is None and obs.loinc_mapping_basis is not None:
+                finding.loinc_mapping_basis = obs.loinc_mapping_basis
             if finding.loinc_method_qualifier is None and obs.loinc_method_qualifier is not None:
                 finding.loinc_method_qualifier = obs.loinc_method_qualifier
 

@@ -74,7 +74,8 @@ class CanonicalReferenceAdapter:
             "risk_thresholds": [],
             "unit_conversions": [],
             "clinical_contexts": [],
-            "loinc_mappings": []
+            "loinc_mappings": [],
+            "excluded_loinc_codes": []
         }
 
         for b in data.get("biomarkers", []):
@@ -127,6 +128,15 @@ class CanonicalReferenceAdapter:
                     "method_qualifier": None,
                     "compatible_units_json": json.dumps(compat_units),
                     "mapping_role": "PRIMARY_CANONICAL",
+                })
+
+            for ex in b.get("excluded_loinc_codes", []):
+                records["excluded_loinc_codes"].append({
+                    "metric_id": mid,
+                    "loinc_code": ex["loinc_code"],
+                    "long_common_name": ex["long_common_name"],
+                    "exclusion_category": ex["exclusion_category"],
+                    "exclusion_reason": ex["exclusion_reason"],
                 })
 
             for alias in b.get("aliases", []):
