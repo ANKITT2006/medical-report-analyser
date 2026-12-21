@@ -15,7 +15,7 @@ from clinical_engine.domain.schemas import LongitudinalChronicityStatus
 from clinical_engine.pipeline.longitudinal import (
     LongitudinalKidneyEvaluator,
     PERSISTENCE_STATEMENT,
-    has_at_least_three_calendar_months,
+    has_more_than_ninety_days,
     validate_iso_date,
 )
 from clinical_engine.storage.repository import SQLClinicalRepository
@@ -60,16 +60,13 @@ class TestPhase4245LongitudinalKidney(unittest.TestCase):
             self.assertIsNone(val, f"{bad} should be rejected")
             self.assertIsNotNone(err, f"{bad} should return error")
 
-        # Exact 3-calendar-month boundaries (NOT fixed 90 days)
-        # 1) Month-end clamping: Jan 31 + 3 months = Apr 30
-        self.assertFalse(has_at_least_three_calendar_months("2026-01-31", "2026-04-29"))
-        self.assertTrue(has_at_least_three_calendar_months("2026-01-31", "2026-04-30"))
-        # 2) Leap-year Feb 29 + 3 months = May 29
-        self.assertFalse(has_at_least_three_calendar_months("2024-02-29", "2024-05-28"))
-        self.assertTrue(has_at_least_three_calendar_months("2024-02-29", "2024-05-29"))
-        # 3) >90 days (91 days: Mar 1 to May 31) is STILL 1 day short of 3 calendar months (Jun 1)
-        self.assertFalse(has_at_least_three_calendar_months("2026-03-01", "2026-05-31"))
-        self.assertTrue(has_at_least_three_calendar_months("2026-03-01", "2026-06-01"))
+        # Exact > 90 elapsed calendar days boundaries (KDIGO 2024 Section 1.1.3)
+        self.assertFalse(has_more_than_ninety_days("2026-01-31", "2026-04-30"))  # 89 days -> Insufficient
+        self.assertFalse(has_more_than_ninety_days("2026-01-01", "2026-04-01"))  # 90 days -> Insufficient
+        self.assertTrue(has_more_than_ninety_days("2026-01-01", "2026-04-02"))   # 91 days -> Satisfied
+        self.assertFalse(has_more_than_ninety_days("2024-02-29", "2024-05-29"))  # 90 days (leap year) -> Insufficient
+        self.assertTrue(has_more_than_ninety_days("2024-02-29", "2024-05-30"))   # 91 days (leap year) -> Satisfied
+        self.assertTrue(has_more_than_ninety_days("2026-03-01", "2026-05-31"))   # 91 days -> Satisfied
 
     def test_02_chronicity_evaluator_states_and_independent_markers(self):
         # 1. Single abnormal eGFR -> SINGLE_ABNORMAL_MEASUREMENT
@@ -77,24 +74,31 @@ class TestPhase4245LongitudinalKidney(unittest.TestCase):
             {"metric_id": "egfr", "original_value": 52.0, "original_unit": "mL/min/1.73m²", "specimen_date": "2026-01-10", "clinical_category": "G3a"},
         ])
         self.assertEqual(s1["overall_status"], LongitudinalChronicityStatus.SINGLE_ABNORMAL_MEASUREMENT.value)
-        self.assertFalse(s1["egfr_evidence"]["spans_three_calendar_months"])
+        self.assertFalse(s1["egfr_evidence"]["spans_more_than_ninety_days"])
 
-        # 2. Repeated abnormal within < 3 months -> REPEATED_ABNORMAL_MEASUREMENTS_BEFORE_THREE_MONTHS
-        s2 = LongitudinalKidneyEvaluator.evaluate_case_history("c2", [
-            {"metric_id": "egfr", "original_value": 52.0, "original_unit": "mL/min/1.73m²", "specimen_date": "2026-03-01", "clinical_category": "G3a"},
-            {"metric_id": "egfr", "original_value": 49.0, "original_unit": "mL/min/1.73m²", "specimen_date": "2026-05-31", "clinical_category": "G3a"},
-        ])
-        self.assertEqual(s2["overall_status"], LongitudinalChronicityStatus.REPEATED_ABNORMAL_MEASUREMENTS_BEFORE_THREE_MONTHS.value)
-        self.assertFalse(s2["egfr_evidence"]["spans_three_calendar_months"])
+        # 2. Repeated abnormal at 89 days (2026-01-31 -> 2026-04-30) and 90 days (2026-01-01 -> 2026-04-01) -> Insufficient
+        for d_early, d_late, exp_days in (
+            ("2026-01-31", "2026-04-30", 89),
+            ("2026-01-01", "2026-04-01", 90),
+            ("2024-02-29", "2024-05-29", 90),
+        ):
+            s2 = LongitudinalKidneyEvaluator.evaluate_case_history("c2", [
+                {"metric_id": "egfr", "original_value": 52.0, "original_unit": "mL/min/1.73m²", "specimen_date": d_early, "clinical_category": "G3a"},
+                {"metric_id": "egfr", "original_value": 49.0, "original_unit": "mL/min/1.73m²", "specimen_date": d_late, "clinical_category": "G3a"},
+            ])
+            self.assertEqual(s2["overall_status"], LongitudinalChronicityStatus.REPEATED_ABNORMAL_MEASUREMENTS_BEFORE_THREE_MONTHS.value)
+            self.assertFalse(s2["egfr_evidence"]["spans_more_than_ninety_days"])
+            self.assertEqual(s2["egfr_evidence"]["span_days"], exp_days)
 
-        # 3. Repeated abnormal >= 3 calendar months (entered out of order) -> LONGITUDINAL_ABNORMAL_LAB_EVIDENCE_SPANNING_AT_LEAST_THREE_MONTHS
+        # 3. Repeated abnormal at >= 91 days (entered out of order) -> Satisfied (> 90 days)
         s3 = LongitudinalKidneyEvaluator.evaluate_case_history("c3", [
-            {"metric_id": "uacr", "original_value": 5.5, "original_unit": "mg/mmol", "specimen_date": "2026-06-01", "clinical_category": "A2"},
-            {"metric_id": "uacr", "original_value": 4.2, "original_unit": "mg/mmol", "specimen_date": "2026-03-01", "clinical_category": "A2"},
+            {"metric_id": "uacr", "original_value": 5.5, "original_unit": "mg/mmol", "specimen_date": "2026-04-02", "clinical_category": "A2"},
+            {"metric_id": "uacr", "original_value": 4.2, "original_unit": "mg/mmol", "specimen_date": "2026-01-01", "clinical_category": "A2"},
         ])
         self.assertEqual(s3["overall_status"], LongitudinalChronicityStatus.LONGITUDINAL_ABNORMAL_LAB_EVIDENCE_SPANNING_AT_LEAST_THREE_MONTHS.value)
         self.assertEqual(s3["summary_statement"], PERSISTENCE_STATEMENT)
-        self.assertTrue(s3["uacr_evidence"]["spans_three_calendar_months"])
+        self.assertTrue(s3["uacr_evidence"]["spans_more_than_ninety_days"])
+        self.assertEqual(s3["uacr_evidence"]["span_days"], 91)
         # eGFR remains independent and NOT established by uACR
         self.assertEqual(s3["egfr_evidence"]["status"], LongitudinalChronicityStatus.INSUFFICIENT_COMPARABLE_MEASUREMENTS.value)
         self.assertAlmostEqual(s3["uacr_evidence"]["trend"]["absolute_change"], 1.3, places=2)
@@ -181,6 +185,13 @@ class TestPhase4245LongitudinalKidney(unittest.TestCase):
 
             conn = sqlite3.connect(db_path)
             self.assertEqual(conn.execute("PRAGMA integrity_check").fetchone()[0], "ok")
+            # Security check: token has >= 32 chars (192-bit secrets.token_urlsafe(24)) and only SHA-256 hash is stored
+            self.assertGreaterEqual(len(c_a["case_token"]), 32)
+            stored_hash = conn.execute(
+                "SELECT access_token_hash FROM longitudinal_cases WHERE case_id = ?", (c_a["case_id"],)
+            ).fetchone()[0]
+            self.assertNotEqual(stored_hash, c_a["case_token"])
+            self.assertEqual(len(stored_hash), 64)
             conn.close()
 
     def test_04_api_endpoints_and_frontend_integration(self):

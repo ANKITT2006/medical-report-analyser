@@ -8,7 +8,6 @@ Non-diagnostic clinical decision-support only (KDIGO 2024 Practice Points 1.1.3.
 Never diagnoses CKD, never infers missing dates, and never auto-merges cases.
 """
 
-import calendar
 import datetime
 import re
 from typing import Any, Dict, List, Optional, Tuple
@@ -21,8 +20,8 @@ EGFR_ABNORMAL_CATEGORIES = frozenset({"G3a", "G3b", "G4", "G5"})
 UACR_ABNORMAL_CATEGORIES = frozenset({"A2", "A3"})
 
 PERSISTENCE_STATEMENT = (
-    "Longitudinal abnormal kidney-marker evidence spanning at least three months is present "
-    "in the available records. This finding does not independently establish a CKD diagnosis."
+    "Repeated abnormal kidney-marker measurements spanning more than 90 days are present "
+    "in the available laboratory history. This finding does not independently establish a CKD diagnosis."
 )
 
 CHRONICITY_LIMITATIONS = (
@@ -66,23 +65,14 @@ def validate_iso_date(
     return parsed.isoformat(), None
 
 
-def add_calendar_months(start_date: datetime.date, months: int) -> datetime.date:
-    """Adds exact calendar months, clamping to month-end for short months / leap years."""
-    zero_month = start_date.month - 1 + months
-    target_year = start_date.year + (zero_month // 12)
-    target_month = (zero_month % 12) + 1
-    max_day = calendar.monthrange(target_year, target_month)[1]
-    return datetime.date(target_year, target_month, min(start_date.day, max_day))
-
-
-def has_at_least_three_calendar_months(start_iso: str, end_iso: str) -> bool:
+def has_more_than_ninety_days(start_iso: str, end_iso: str) -> bool:
     """
-    Returns True iff end_iso is on or after start_iso + 3 exact calendar months.
-    Never equates 3 calendar months to a fixed 90-day count.
+    Returns True iff actual elapsed calendar days between start_iso and end_iso
+    is strictly greater than 90 days (> 90 days), per KDIGO 2024 Section 1.1.3.
     """
     start_d = datetime.date.fromisoformat(start_iso)
     end_d = datetime.date.fromisoformat(end_iso)
-    return end_d >= add_calendar_months(start_d, 3)
+    return (end_d - start_d).days > 90
 
 
 def _compute_descriptive_trend(
@@ -170,7 +160,7 @@ def _evaluate_single_marker_persistence(
             "earliest_date": None,
             "latest_date": None,
             "span_days": None,
-            "spans_three_calendar_months": False,
+            "spans_more_than_ninety_days": False,
             "trend": trend,
             "explanation": f"No {metric_id.upper()} observations recorded for this case.",
         }
@@ -186,7 +176,7 @@ def _evaluate_single_marker_persistence(
             "earliest_date": None,
             "latest_date": None,
             "span_days": None,
-            "spans_three_calendar_months": False,
+            "spans_more_than_ninety_days": False,
             "trend": trend,
             "explanation": (
                 f"{len(undated)} {metric_id.upper()} observation(s) lack an explicit specimen collection date "
@@ -209,7 +199,7 @@ def _evaluate_single_marker_persistence(
             "earliest_date": valid_dated[0]["specimen_date"],
             "latest_date": valid_dated[-1]["specimen_date"],
             "span_days": (datetime.date.fromisoformat(valid_dated[-1]["specimen_date"]) - datetime.date.fromisoformat(valid_dated[0]["specimen_date"])).days,
-            "spans_three_calendar_months": False,
+            "spans_more_than_ninety_days": False,
             "trend": trend,
             "explanation": (
                 f"Same-day conflicting normal and abnormal {metric_id.upper()} categories prevent "
@@ -234,7 +224,7 @@ def _evaluate_single_marker_persistence(
                 "earliest_date": earliest_all,
                 "latest_date": latest_all,
                 "span_days": span_all,
-                "spans_three_calendar_months": False,
+                "spans_more_than_ninety_days": False,
                 "trend": trend,
                 "explanation": (
                     f"Dated {metric_id.upper()} observations show no qualifying abnormality, but "
@@ -251,7 +241,7 @@ def _evaluate_single_marker_persistence(
             "earliest_date": earliest_all,
             "latest_date": latest_all,
             "span_days": span_all,
-            "spans_three_calendar_months": False,
+            "spans_more_than_ninety_days": False,
             "trend": trend,
             "explanation": f"No qualifying abnormal {metric_id.upper()} findings in available dated history.",
         }
@@ -273,7 +263,7 @@ def _evaluate_single_marker_persistence(
                 "earliest_date": earliest_all,
                 "latest_date": latest_all,
                 "span_days": span_all,
-                "spans_three_calendar_months": False,
+                "spans_more_than_ninety_days": False,
                 "trend": trend,
                 "explanation": (
                     f"{metric_id.upper()} history shows an abnormal result followed by a normal/recovered "
@@ -291,7 +281,7 @@ def _evaluate_single_marker_persistence(
                 "earliest_date": earliest_all,
                 "latest_date": latest_all,
                 "span_days": span_all,
-                "spans_three_calendar_months": False,
+                "spans_more_than_ninety_days": False,
                 "trend": trend,
                 "explanation": (
                     f"Only 1 dated abnormal {metric_id.upper()} result ({abnormal_dated[0]['specimen_date']}) "
@@ -308,7 +298,7 @@ def _evaluate_single_marker_persistence(
             "earliest_date": earliest_all,
             "latest_date": latest_all,
             "span_days": span_all,
-            "spans_three_calendar_months": False,
+            "spans_more_than_ninety_days": False,
             "trend": trend,
             "explanation": (
                 f"Single abnormal {metric_id.upper()} measurement ({abnormal_dated[0]['specimen_date']}); "
@@ -340,7 +330,7 @@ def _evaluate_single_marker_persistence(
             "earliest_date": earliest_all,
             "latest_date": latest_all,
             "span_days": span_all,
-            "spans_three_calendar_months": False,
+            "spans_more_than_ninety_days": False,
             "trend": trend,
             "explanation": (
                 f"{metric_id.upper()} history contains normal/recovered measurements alongside abnormal "
@@ -351,9 +341,9 @@ def _evaluate_single_marker_persistence(
     abn_span_days = (
         datetime.date.fromisoformat(last_abn_date) - datetime.date.fromisoformat(first_abn_date)
     ).days
-    spans_3m = has_at_least_three_calendar_months(first_abn_date, last_abn_date)
+    spans_gt_90 = has_more_than_ninety_days(first_abn_date, last_abn_date)
 
-    if spans_3m:
+    if spans_gt_90:
         return {
             "metric_id": metric_id,
             "status": LongitudinalChronicityStatus.LONGITUDINAL_ABNORMAL_LAB_EVIDENCE_SPANNING_AT_LEAST_THREE_MONTHS.value,
@@ -364,11 +354,11 @@ def _evaluate_single_marker_persistence(
             "earliest_date": first_abn_date,
             "latest_date": last_abn_date,
             "span_days": abn_span_days,
-            "spans_three_calendar_months": True,
+            "spans_more_than_ninety_days": True,
             "trend": trend,
             "explanation": (
                 f"{len(abnormal_dated)} qualifying abnormal {metric_id.upper()} measurements from "
-                f"{first_abn_date} to {last_abn_date} ({abn_span_days} days, >= 3 calendar months)."
+                f"{first_abn_date} to {last_abn_date} ({abn_span_days} days, > 90 days)."
             ),
         }
 
@@ -382,11 +372,12 @@ def _evaluate_single_marker_persistence(
         "earliest_date": first_abn_date,
         "latest_date": last_abn_date,
         "span_days": abn_span_days,
-        "spans_three_calendar_months": False,
+        "spans_more_than_ninety_days": False,
         "trend": trend,
         "explanation": (
             f"{len(abnormal_dated)} qualifying abnormal {metric_id.upper()} measurements from "
-            f"{first_abn_date} to {last_abn_date} ({abn_span_days} days) span less than 3 calendar months."
+            f"{first_abn_date} to {last_abn_date} ({abn_span_days} days) span <= 90 days "
+            "(KDIGO 2024 requires > 90 days)."
         ),
     }
 
@@ -427,13 +418,13 @@ class LongitudinalKidneyEvaluator:
             overall_status = before_3m
             summary_statement = (
                 "Repeated abnormal kidney-marker measurements exist, but the observed interval "
-                "spans less than three calendar months and does not establish chronicity."
+                "spans 90 days or fewer and does not satisfy KDIGO's > 90-day chronicity threshold."
             )
         elif insuff_date in statuses:
             overall_status = insuff_date
             summary_statement = (
                 "Available records lack sufficient specimen collection dates to evaluate "
-                "three-month chronicity."
+                "the > 90-day chronicity threshold."
             )
         elif single in statuses:
             overall_status = single
