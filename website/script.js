@@ -4,6 +4,21 @@
  * Zero hardcoded clinical reference tables, zero in-memory sample medical outcomes.
  */
 
+// Centralized API Base URL (initialized on window before any API function executes)
+if (typeof window !== 'undefined') {
+    const _defaultApiBase = (
+        window.location
+        && /^https?:$/i.test(window.location.protocol)
+        && window.location.hostname
+        && !['localhost', '127.0.0.1'].includes(window.location.hostname)
+    )
+        ? window.location.origin
+        : 'http://127.0.0.1:5000';
+    window.API_BASE_URL = (typeof window.API_BASE_URL === 'string' && window.API_BASE_URL.trim())
+        ? window.API_BASE_URL.trim().replace(/\/+$/, '')
+        : _defaultApiBase;
+}
+
 // Global State
 let currentAnalysis = null;
 let currentFilter = 'all';
@@ -52,7 +67,7 @@ async function checkBackendHealth() {
     const statusDot = document.querySelector('#system-status .status-dot');
 
     try {
-        const res = await fetch('http://127.0.0.1:5000/health', { method: 'GET', mode: 'cors' });
+        const res = await fetch(`${window.API_BASE_URL}/health`, { method: 'GET', mode: 'cors' });
         if (res.ok) {
             const data = await res.json();
             isBackendConnected = true;
@@ -74,7 +89,7 @@ async function checkBackendHealth() {
 
 async function loadRegisteredMetrics() {
     try {
-        const res = await fetch('http://127.0.0.1:5000/metrics', { method: 'GET', mode: 'cors' });
+        const res = await fetch(`${window.API_BASE_URL}/metrics`, { method: 'GET', mode: 'cors' });
         if (res.ok) {
             const data = await res.json();
             dynamicBiomarkers = data.metrics || [];
@@ -234,7 +249,7 @@ window.analyzeMedicalReport = async function() {
                 formData.append('age_years', String(ageYears));
             }
 
-            response = await fetch('http://127.0.0.1:5000/analyze-document', {
+            response = await fetch(`${window.API_BASE_URL}/analyze-document`, {
                 method: 'POST',
                 body: formData
             });
@@ -243,7 +258,7 @@ window.analyzeMedicalReport = async function() {
             if (ageYears !== null) {
                 reqPayload.age_years = ageYears;
             }
-            response = await fetch('http://127.0.0.1:5000/analyze', {
+            response = await fetch(`${window.API_BASE_URL}/analyze`, {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify(reqPayload)
@@ -269,7 +284,7 @@ window.analyzeMedicalReport = async function() {
         console.error('Backend API connection unavailable:', err);
         renderErrorState(
             'Backend Service Unavailable',
-            'Unable to reach the MediPulse Python backend at http://127.0.0.1:5000. Please start website/app.py and retry.'
+            `Unable to reach the MediPulse Python backend at ${window.API_BASE_URL}. Please start website/app.py and retry.`
         );
     }
 };
@@ -277,21 +292,25 @@ window.analyzeMedicalReport = async function() {
 // Map normalized Backend AnalysisReport schema to UI ViewModel
 function mapBackendResponseToClientModel(data) {
     const findings = (data.findings || []).map(f => {
+        const rawStatus = (f.status && String(f.status).trim()) ? String(f.status).trim() : 'Inconclusive';
         let statusClass = 'badge-normal';
         let isCritical = f.is_critical || false;
         let isAbnormal = f.is_abnormal || false;
 
-        if (isCritical || f.status.includes('Critical')) {
+        if (isCritical || rawStatus.includes('Critical')) {
             statusClass = 'badge-danger';
-        } else if (f.status === 'Mildly Decreased' || f.clinical_category === 'G2') {
+        } else if (rawStatus === 'Mildly Decreased' || f.clinical_category === 'G2') {
             statusClass = 'badge-neutral';
-        } else if (isAbnormal || f.status === 'Low' || f.status === 'Elevated') {
+        } else if (isAbnormal || rawStatus === 'Low' || rawStatus === 'Elevated') {
             statusClass = 'badge-warning';
         }
 
-        const displayStatus = (f.clinical_category === 'G2' || f.status === 'Mildly Decreased')
-            ? 'KDIGO G2: Mildly Decreased GFR'
-            : f.status;
+        let displayStatus = rawStatus;
+        if (f.clinical_category === 'G2' || rawStatus === 'Mildly Decreased') {
+            displayStatus = 'KDIGO G2: Mildly Decreased GFR';
+        } else if ((f.metric_id === 'ldl' || f.metric_id === 'cholesterol_total') && rawStatus === 'Elevated') {
+            displayStatus = 'Above Desirable Target';
+        }
 
         return {
             metricId: f.metric_id || null,
@@ -300,7 +319,7 @@ function mapBackendResponseToClientModel(data) {
             unit: f.unit,
             rangeText: f.reference_range_text,
             gaugePercent: f.gauge_percent,
-            status: f.status,
+            status: rawStatus,
             displayStatus: displayStatus,
             statusClass: statusClass,
             isAbnormal: isAbnormal,
@@ -342,7 +361,10 @@ function mapBackendResponseToClientModel(data) {
         totalCount: data.total_metrics,
         normalCount: data.normal_metrics,
         abnormalCount: data.abnormal_metrics,
+        flaggedCount: data.flagged_metrics !== undefined ? data.flagged_metrics : Math.max(0, (data.abnormal_metrics || 0) - (data.critical_metrics || 0)),
         criticalCount: data.critical_metrics,
+        categorizedCount: data.categorized_metrics || 0,
+        inconclusiveCount: data.inconclusive_metrics || 0,
         score: (data.health_score !== null && data.health_score !== undefined) ? data.health_score : '--',
         riskText: data.risk_description || data.risk_level,
         riskClass: riskClass,
@@ -358,7 +380,7 @@ function mapBackendResponseToClientModel(data) {
             format: 'TEXT',
             processingStatus: data.status === 'inconclusive' ? 'INCONCLUSIVE' : 'EVALUATED',
             extractionStatus: 'SUCCESS',
-            validCount: Math.max(0, (data.normal_metrics || 0) + (data.abnormal_metrics || 0)),
+            validCount: Math.max(0, (data.normal_metrics || 0) + (data.abnormal_metrics || 0) + (data.categorized_metrics || 0)),
             ineligibleCount: data.inconclusive_metrics || 0,
             extractionDiagnostics: [],
             ingestionDiagnostics: legacyIngestionDiags
@@ -383,7 +405,10 @@ function mapDocumentResponseToClientModel(envelope) {
             totalCount: 0,
             normalCount: 0,
             abnormalCount: 0,
+            flaggedCount: 0,
             criticalCount: 0,
+            categorizedCount: 0,
+            inconclusiveCount: 0,
             score: '--',
             riskText: 'No Eligible Clinical Observations',
             riskClass: 'badge-warning',
@@ -551,8 +576,12 @@ function renderAnalysisResults(analysis) {
     document.getElementById('res-health-score').textContent = analysis.score;
     document.getElementById('res-total-markers').textContent = analysis.totalCount;
     document.getElementById('res-normal-markers').textContent = analysis.normalCount;
-    document.getElementById('res-abnormal-markers').textContent = analysis.abnormalCount;
+    document.getElementById('res-abnormal-markers').textContent = analysis.flaggedCount !== undefined ? analysis.flaggedCount : analysis.abnormalCount;
     document.getElementById('res-critical-markers').textContent = analysis.criticalCount;
+    const catEl = document.getElementById('res-categorized-markers');
+    if (catEl) catEl.textContent = analysis.categorizedCount || 0;
+    const incEl = document.getElementById('res-inconclusive-markers');
+    if (incEl) incEl.textContent = analysis.inconclusiveCount || 0;
 
     const riskBadge = document.getElementById('res-risk-badge');
     riskBadge.className = `risk-badge ${analysis.riskClass}`;
@@ -716,7 +745,7 @@ window.printReportSummary = function() {
 window.copySummaryToClipboard = function() {
     if (!currentAnalysis) return;
     const text = `MEDIPULSE AI — CLINICAL REPORT SUMMARY
-Health Index: ${currentAnalysis.score}/100 (${currentAnalysis.riskText})
+Internal Rule-Based Summary Score (Unvalidated): ${currentAnalysis.score}/100 (${currentAnalysis.riskText})
 Evaluated Markers: ${currentAnalysis.totalCount} (Normal: ${currentAnalysis.normalCount}, Flagged: ${currentAnalysis.abnormalCount})
 
 CLINICAL NARRATIVE:
@@ -758,7 +787,7 @@ window.toggleFaq = function(element) {
 
 window.createLongitudinalCase = async function() {
     try {
-        const res = await fetch(`${API_BASE_URL}/cases`, {
+        const res = await fetch(`${window.API_BASE_URL}/cases`, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({})
@@ -812,7 +841,7 @@ window.saveCurrentKidneyFindingsToCase = async function() {
         clinical_category: m.clinicalCategory
     }));
     try {
-        const res = await fetch(`${API_BASE_URL}/cases/${encodeURIComponent(caseId)}/observations`, {
+        const res = await fetch(`${window.API_BASE_URL}/cases/${encodeURIComponent(caseId)}/observations`, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json', 'X-Case-Token': token },
             body: JSON.stringify({ observations })
@@ -822,7 +851,8 @@ window.saveCurrentKidneyFindingsToCase = async function() {
             showToast(data.error?.message || 'Unable to save kidney observations');
             return;
         }
-        showToast(`Saved ${data.added_count} observation(s)`);
+        const dupMsg = data.duplicate_count > 0 ? ` (${data.duplicate_count} duplicate skipped)` : '';
+        showToast(`Saved ${data.added_count} observation(s)${dupMsg}`);
         await window.loadLongitudinalKidneyHistory();
     } catch {
         showToast('Unable to save observations to backend');
@@ -834,7 +864,7 @@ window.loadLongitudinalKidneyHistory = async function() {
     const token = document.getElementById('long-case-token')?.value.trim();
     if (!caseId || !token) return;
     try {
-        const res = await fetch(`${API_BASE_URL}/cases/${encodeURIComponent(caseId)}/kidney-history`, {
+        const res = await fetch(`${window.API_BASE_URL}/cases/${encodeURIComponent(caseId)}/kidney-history`, {
             headers: { 'X-Case-Token': token }
         });
         const data = await res.json();

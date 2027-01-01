@@ -160,8 +160,8 @@
             "unit": "mg/dL",
             "min_normal": 50.0,
             "max_normal": 99.0,
-            "source_reference": "2018 AHA/ACC Multi-Society Blood Cholesterol Guidelines",
-            "interval_context_note": "Desirable baseline reflects low atherogenic burden. In clinical practice, LDL is evaluated based on global 10-year ASCVD risk rather than a rigid normal/abnormal cutoff. Method-dependent (calculated vs direct enzymatic).",
+            "source_reference": "2018 AHA/ACC Multi-Society Blood Cholesterol Guidelines / NCEP ATP III / Lipid Association of India (LAI)",
+            "interval_context_note": "Desirable baseline target (< 100 mg/dL) rather than a universal biological reference limit. Risk-stratified targets per Lipid Association of India (LAI): < 100 mg/dL (Low/Moderate risk), < 70 mg/dL (High risk), < 50 mg/dL (Very High risk), < 30 mg/dL (Extreme risk). Evaluate with global ASCVD risk; do not infer statin eligibility from LDL alone.",
             "verification_status": "VERIFIED"
           }
         ],
@@ -248,7 +248,7 @@
         "publication_year": 2018,
         "source_url": "https://www.ahajournals.org/doi/10.1161/CIR.0000000000000625",
         "verification_status": "VERIFIED_DOCUMENTED_SOURCE",
-        "clinical_notes": "Calculation methodology must be documented. Note alternative direct LDL measurement LOINC is 18262-6. Ground truth verified to 2018 AHA/ACC guideline."
+        "clinical_notes": "Calculation methodology must be documented. Note alternative direct LDL measurement LOINC is 18262-6. Ground truth verified to 2018 AHA/ACC, NCEP ATP III, and Lipid Association of India (LAI) risk-stratified LDL-C targets (<100 / <70 / <50 / <30 mg/dL)."
       }
     },
     {

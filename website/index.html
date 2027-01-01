@@ -359,17 +359,18 @@ WBC Count: 8,400 /uL"></textarea>
                                     <div class="vital-score-circle">
                                         <div class="score-number" id="res-health-score">78</div>
                                         <div class="score-denom">/100</div>
-                                        <div class="score-label">Health Index</div>
+                                        <div class="score-label">Internal Rule-Based Score</div>
+                                        <small class="text-muted" style="display:block; font-size:0.68rem; margin-top:0.2rem;">Unvalidated summary heuristic (not a clinical risk score)</small>
                                     </div>
 
                                     <div class="vital-metrics-grid">
                                         <div class="vital-chip">
                                             <span class="vital-chip-num" id="res-total-markers">8</span>
-                                            <span class="vital-chip-lbl">Total Tested</span>
+                                            <span class="vital-chip-lbl">Detected</span>
                                         </div>
                                         <div class="vital-chip chip-normal">
                                             <span class="vital-chip-num text-normal" id="res-normal-markers">5</span>
-                                            <span class="vital-chip-lbl">In Range</span>
+                                            <span class="vital-chip-lbl">Normal</span>
                                         </div>
                                         <div class="vital-chip chip-warning">
                                             <span class="vital-chip-num text-warning" id="res-abnormal-markers">3</span>
@@ -378,6 +379,14 @@ WBC Count: 8,400 /uL"></textarea>
                                         <div class="vital-chip chip-danger">
                                             <span class="vital-chip-num text-danger" id="res-critical-markers">1</span>
                                             <span class="vital-chip-lbl">Critical</span>
+                                        </div>
+                                        <div class="vital-chip">
+                                            <span class="vital-chip-num" id="res-categorized-markers">0</span>
+                                            <span class="vital-chip-lbl">Categorized</span>
+                                        </div>
+                                        <div class="vital-chip">
+                                            <span class="vital-chip-num" id="res-inconclusive-markers">0</span>
+                                            <span class="vital-chip-lbl">Inconclusive</span>
                                         </div>
                                     </div>
                                 </div>
@@ -680,6 +689,21 @@ WBC Count: 8,400 /uL"></textarea>
     </div>
 
     <!-- Scripts -->
+    <script>
+        (function () {
+            var defaultApiBase = (
+                window.location
+                && /^https?:$/i.test(window.location.protocol)
+                && window.location.hostname
+                && !['localhost', '127.0.0.1'].includes(window.location.hostname)
+            )
+                ? window.location.origin
+                : 'http://127.0.0.1:5000';
+            window.API_BASE_URL = (typeof window.API_BASE_URL === 'string' && window.API_BASE_URL.trim())
+                ? window.API_BASE_URL.trim().replace(/\/+$/, '')
+                : defaultApiBase;
+        })();
+    </script>
     <script type="module" src="script.js"></script>
 </body>
 </html>

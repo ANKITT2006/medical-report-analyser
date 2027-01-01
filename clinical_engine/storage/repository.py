@@ -1477,17 +1477,21 @@ class SQLClinicalRepository(ClinicalRepository):
         ) else 0
 
         obs_id = f"obs-{uuid.uuid4().hex[:16]}"
-        if src_doc_ref:
-            fp_input = f"{case_id}|{metric_id}|{val}|{eff_unit}|{spec_date or ''}|{rep_date or ''}|{src_loinc or ''}|{src_doc_ref}"
+        allow_distinct = bool(observation.get("allow_same_day_distinct"))
+        if allow_distinct:
+            fp_input = f"{obs_id}|{case_id}|{metric_id}|{val}|{eff_unit}|{spec_date or ''}|{src_doc_ref or ''}"
         else:
-            fp_input = f"{obs_id}|{case_id}|{metric_id}|{val}|{eff_unit}"
+            fp_input = (
+                f"{case_id}|{metric_id}|{val}|{eff_unit}|{spec_date or ''}|{rep_date or ''}|"
+                f"{src_loinc or ''}|{res_loinc or ''}|{src_doc_ref or ''}"
+            )
         dedup_fp = hashlib.sha256(fp_input.encode("utf-8")).hexdigest()
         created_at = datetime.datetime.now(datetime.timezone.utc).isoformat()
 
         conn = self._get_connection()
         try:
             cursor = conn.cursor()
-            if src_doc_ref:
+            if not allow_distinct:
                 cursor.execute(
                     """
                     SELECT * FROM longitudinal_kidney_observations

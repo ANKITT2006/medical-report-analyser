@@ -616,6 +616,8 @@ ul {
     border-radius: var(--border-radius-full);
     font-size: 0.75rem;
     font-weight: 600;
+    white-space: nowrap;
+    flex-shrink: 0;
 }
 
 .badge-normal {
@@ -1517,6 +1519,10 @@ ul {
     padding: 0.85rem 1rem;
     border-bottom: 1px solid var(--border-color);
     vertical-align: middle;
+}
+
+.biomarkers-table td:last-child {
+    min-width: 110px;
 }
 
 .biomarkers-table tr:last-child td {

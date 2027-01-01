@@ -288,6 +288,61 @@ class TestPhase4245LongitudinalKidney(unittest.TestCase):
         self.assertIn("loadLongitudinalKidneyHistory", js_src)
         self.assertIn("renderLongitudinalKidneyHistory", js_src)
 
+    def test_05_repeated_submissions_without_doc_ref_are_idempotent_and_distinct_same_day_preserved(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            orig_repo = web_app.repository
+            web_app.repository = SQLClinicalRepository(db_path=os.path.join(tmpdir, "dup_test.db"))
+            try:
+                _, c_res = _dispatch_http("POST", "/cases", {"case_label": "Dup Test"})
+                cid, tok = c_res["case_id"], c_res["case_token"]
+                hdrs = {"X-Case-Token": tok}
+
+                # 1. Aug 01 report (eGFR 58, uACR 45 mg/g)
+                s1, p1 = _dispatch_http("POST", f"/cases/{cid}/observations", {
+                    "observations": [
+                        {"metric_id": "egfr", "original_value": 58, "original_unit": "mL/min/1.73m²", "specimen_date": "2026-08-01", "clinical_category": "G3a"},
+                        {"metric_id": "uacr", "original_value": 45, "original_unit": "mg/g", "specimen_date": "2026-08-01", "resolved_loinc_code": "9318-7", "loinc_mapping_basis": "LABEL_AND_UNIT_INFERENCE", "clinical_category": "A2"},
+                    ]
+                }, headers=hdrs)
+                self.assertEqual(s1, 200)
+                self.assertEqual(p1["added_count"], 2)
+
+                # 2. Nov 02 report (eGFR 56, uACR 52 mg/g) submitted 3 times without source_document_ref
+                nov_payload = {
+                    "observations": [
+                        {"metric_id": "egfr", "original_value": 56, "original_unit": "mL/min/1.73m²", "specimen_date": "2026-11-02", "clinical_category": "G3a"},
+                        {"metric_id": "uacr", "original_value": 52, "original_unit": "mg/g", "specimen_date": "2026-11-02", "resolved_loinc_code": "9318-7", "loinc_mapping_basis": "LABEL_AND_UNIT_INFERENCE", "clinical_category": "A2"},
+                    ]
+                }
+                s2a, p2a = _dispatch_http("POST", f"/cases/{cid}/observations", nov_payload, headers=hdrs)
+                s2b, p2b = _dispatch_http("POST", f"/cases/{cid}/observations", nov_payload, headers=hdrs)
+                s2c, p2c = _dispatch_http("POST", f"/cases/{cid}/observations", nov_payload, headers=hdrs)
+                self.assertEqual((s2a, p2a["added_count"], p2a["duplicate_count"]), (200, 2, 0))
+                self.assertEqual((s2b, p2b["added_count"], p2b["duplicate_count"]), (200, 0, 2))
+                self.assertEqual((s2c, p2c["added_count"], p2c["duplicate_count"]), (200, 0, 2))
+
+                # Total stored observations must be 4 (not 8), and counts must not be inflated
+                _, hist = _dispatch_http("GET", f"/cases/{cid}/kidney-history", headers=hdrs)
+                self.assertEqual(len(hist["observations"]), 4)
+                ev = hist["chronicity_evaluation"]
+                self.assertEqual(ev["total_observations"], 4)
+                self.assertEqual(ev["egfr_evidence"]["abnormal_dated_count"], 2)
+                self.assertEqual(ev["uacr_evidence"]["abnormal_dated_count"], 2)
+                self.assertEqual(ev["egfr_evidence"]["span_days"], 93)
+
+                # 3. Genuinely distinct same-day measurement with distinct source_document_ref is preserved
+                s3, p3 = _dispatch_http("POST", f"/cases/{cid}/observations", {
+                    "observations": [
+                        {"metric_id": "egfr", "original_value": 56, "original_unit": "mL/min/1.73m²", "specimen_date": "2026-11-02", "clinical_category": "G3a", "source_document_ref": "repeat-evening-draw"},
+                    ]
+                }, headers=hdrs)
+                self.assertEqual(s3, 200)
+                self.assertEqual(p3["added_count"], 1)
+                _, hist2 = _dispatch_http("GET", f"/cases/{cid}/kidney-history", headers=hdrs)
+                self.assertEqual(len(hist2["observations"]), 5)
+            finally:
+                web_app.repository = orig_repo
+
 
 if __name__ == "__main__":
     unittest.main()
