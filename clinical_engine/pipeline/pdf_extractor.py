@@ -9,7 +9,8 @@ and emits explicit diagnostics for scanned/encrypted/corrupted/oversized PDFs.
 
 import io
 import math
-from typing import Any, List, Optional, Set, Tuple
+from contextvars import ContextVar
+from typing import Any, Dict, List, Optional, Set, Tuple
 
 import pdfplumber
 import pypdfium2 as pdfium
@@ -31,7 +32,11 @@ from clinical_engine.pipeline.document_detector import (
     MAX_IMAGE_PIXELS_LIMIT,
 )
 from clinical_engine.pipeline.ocr_extractor import ImageOCRExtractor, MIN_OCR_CONFIDENCE
-from clinical_engine.pipeline.parser import CompositeReportExtractor
+from clinical_engine.pipeline.parser import CompositeReportExtractor, extract_patient_demographics
+
+_OCR_CONTEXT_COLLECTOR: ContextVar[Optional[List[Dict[str, Any]]]] = ContextVar(
+    "_OCR_CONTEXT_COLLECTOR", default=None
+)
 
 # Maximum PDF page limit enforced without silent truncation
 MAX_PDF_PAGES: int = 50
@@ -153,32 +158,41 @@ class PDFTextExtractor:
 
                 all_observations: List[RawObservation] = []
                 all_diagnostics: List[ExtractionDiagnostic] = list(carried_diagnostics)
+                all_page_texts: List[str] = []
+                ocr_contexts: List[Dict[str, Any]] = []
                 scanned_pages_detected = 0
                 failed_pages = 0
 
-                for page_num, page in enumerate(pdf.pages, start=1):
-                    try:
-                        page_obs, page_diags, is_scanned_failed = cls._extract_single_page(
-                            page=page,
-                            page_num=page_num,
-                            raw_pdf_bytes=raw_bytes,
-                        )
-                        all_observations.extend(page_obs)
-                        all_diagnostics.extend(page_diags)
-                        if is_scanned_failed:
-                            scanned_pages_detected += 1
-                    except Exception as exc:
-                        failed_pages += 1
-                        all_diagnostics.append(ExtractionDiagnostic(
-                            diagnostic_code="PDF_PAGE_EXTRACTION_FAILED",
-                            diagnostic_message=(
-                                f"Failed to extract content from PDF page {page_num}: {type(exc).__name__}."
-                            ),
-                            severity="ERROR",
-                            source_location=SourceLocation(page_number=page_num),
-                            raw_content=None,
-                            strategy_name="PDF_TEXT_EXTRACTOR",
-                        ))
+                collector_token = _OCR_CONTEXT_COLLECTOR.set(ocr_contexts)
+                try:
+                    for page_num, page in enumerate(pdf.pages, start=1):
+                        try:
+                            page_obs, page_diags, is_scanned_failed = cls._extract_single_page(
+                                page=page,
+                                page_num=page_num,
+                                raw_pdf_bytes=raw_bytes,
+                            )
+                            raw_p_txt = (page.extract_text(layout=True) or page.extract_text() or "")
+                            if isinstance(raw_p_txt, str) and raw_p_txt.strip():
+                                all_page_texts.append(raw_p_txt)
+                            all_observations.extend(page_obs)
+                            all_diagnostics.extend(page_diags)
+                            if is_scanned_failed:
+                                scanned_pages_detected += 1
+                        except Exception as exc:
+                            failed_pages += 1
+                            all_diagnostics.append(ExtractionDiagnostic(
+                                diagnostic_code="PDF_PAGE_EXTRACTION_FAILED",
+                                diagnostic_message=(
+                                    f"Failed to extract content from PDF page {page_num}: {type(exc).__name__}."
+                                ),
+                                severity="ERROR",
+                                source_location=SourceLocation(page_number=page_num),
+                                raw_content=None,
+                                strategy_name="PDF_TEXT_EXTRACTOR",
+                            ))
+                finally:
+                    _OCR_CONTEXT_COLLECTOR.reset(collector_token)
 
         except (PDFPasswordIncorrect, PDFEncryptionError):
             carried_diagnostics.append(ExtractionDiagnostic(
@@ -245,11 +259,34 @@ class PDFTextExtractor:
             ))
             final_status = ExtractionStatus.SUCCESS_EMPTY
 
+        merged_ctx = extract_patient_demographics("\n".join(all_page_texts)) if all_page_texts else None
+        for o_ctx in ocr_contexts:
+            if not o_ctx:
+                continue
+            if merged_ctx is None:
+                merged_ctx = dict(o_ctx)
+            else:
+                if merged_ctx.get("age_years") is None and o_ctx.get("age_years") is not None:
+                    merged_ctx["age_years"] = o_ctx["age_years"]
+                    merged_ctx["age_source_location"] = o_ctx.get("age_source_location")
+                if merged_ctx.get("biological_sex") is None and o_ctx.get("biological_sex") is not None:
+                    merged_ctx["biological_sex"] = o_ctx["biological_sex"]
+                    merged_ctx["raw_sex_field"] = o_ctx.get("raw_sex_field")
+                    merged_ctx["raw_sex_value"] = o_ctx.get("raw_sex_value")
+                    merged_ctx["sex_source_location"] = o_ctx.get("sex_source_location")
+                if not merged_ctx.get("sex_ambiguous") and o_ctx.get("sex_ambiguous"):
+                    merged_ctx["sex_ambiguous"] = True
+                    merged_ctx["sex_ambiguity_reason"] = o_ctx.get("sex_ambiguity_reason")
+                    merged_ctx["raw_sex_field"] = o_ctx.get("raw_sex_field")
+                    merged_ctx["raw_sex_value"] = o_ctx.get("raw_sex_value")
+                    merged_ctx["sex_source_location"] = o_ctx.get("sex_source_location")
+
         return ExtractionResult(
             observations=all_observations,
             diagnostics=all_diagnostics,
             extraction_status=final_status,
             detected_format=DocumentFormat.PDF,
+            extracted_patient_context=merged_ctx,
         )
 
     @classmethod
@@ -386,6 +423,9 @@ class PDFTextExtractor:
                 page_number=page_num,
                 detected_format=DocumentFormat.PDF,
             )
+            collector = _OCR_CONTEXT_COLLECTOR.get()
+            if collector is not None and ocr_res.extracted_patient_context:
+                collector.append(ocr_res.extracted_patient_context)
             return ocr_res.observations, ocr_res.diagnostics, bool(ocr_res.observations)
         except Exception as exc:
             diag = ExtractionDiagnostic(

@@ -354,6 +354,7 @@ def process_document_upload(
             diagnostics=combined_diags,
             extraction_status=merged_status,
             detected_format=det.detected_format,
+            extracted_patient_context=extraction_result.extracted_patient_context,
         )
     elif det.detected_format == DocumentFormat.PDF:
         extraction_result = PDFTextExtractor.extract_result(doc_input)
@@ -398,6 +399,37 @@ def process_document_upload(
 
     # 4. Phase 2 Clinical Evaluation (ONLY IngestionStatus.VALID observations enter)
     gender = context_fields.get("gender") or None
+    doc_ctx = extraction_result.extracted_patient_context or {}
+    context_conflicts: List[str] = []
+
+    eff_age = age_val
+    if eff_age is None:
+        if doc_ctx.get("age_years") is not None:
+            eff_age = doc_ctx["age_years"]
+        elif doc_ctx.get("age_invalid_reason"):
+            context_conflicts.append(doc_ctx["age_invalid_reason"])
+    elif doc_ctx.get("age_years") is not None and abs(float(eff_age) - float(doc_ctx["age_years"])) > 1e-6:
+        context_conflicts.append(
+            f"Conflicting patient age: user entered {eff_age}, document states {doc_ctx['age_years']}."
+        )
+        eff_age = None
+
+    user_sex = gender.strip().lower() if (gender and gender.strip().lower() in ("male", "female")) else None
+    eff_gender = user_sex
+    context_notes: List[str] = []
+    if eff_gender is None:
+        if doc_ctx.get("biological_sex") is not None:
+            eff_gender = doc_ctx["biological_sex"]
+        elif doc_ctx.get("sex_invalid_reason"):
+            context_conflicts.append(doc_ctx["sex_invalid_reason"])
+        elif doc_ctx.get("sex_ambiguity_reason"):
+            context_notes.append(doc_ctx["sex_ambiguity_reason"])
+    elif doc_ctx.get("biological_sex") is not None and eff_gender != doc_ctx["biological_sex"]:
+        context_conflicts.append(
+            f"Conflicting biological sex: user selected '{eff_gender}', document states '{doc_ctx['biological_sex']}'."
+        )
+        eff_gender = None
+
     pregnancy_status = context_fields.get("pregnancy_status") or None
     is_pregnant = _parse_optional_bool(context_fields.get("is_pregnant"))
     gest_weeks = _parse_gestational_weeks(context_fields.get("gestational_age_weeks"))
@@ -441,8 +473,8 @@ def process_document_upload(
     if eligible_count > 0:
         report = diag_engine.analyze_normalized_observations(
             normalized_observations=normalized_list,
-            gender=gender,
-            age=age_val,
+            gender=eff_gender,
+            age=eff_age,
             is_pregnant=is_pregnant,
             institutional_context=inst_ctx,
             pregnancy_status=pregnancy_status,
@@ -453,6 +485,15 @@ def process_document_upload(
             health_status=hs_status,
         )
         clinical_report_dict = report.to_dict()
+        if context_conflicts:
+            conflict_txt = " ".join(context_conflicts)
+            clinical_report_dict["clinical_narrative"] = (
+                f"{clinical_report_dict.get('clinical_narrative', '')} [CONTEXT CONFLICT] {conflict_txt}"
+            ).strip()
+        if context_notes:
+            clinical_report_dict["clinical_narrative"] = (
+                f"{clinical_report_dict.get('clinical_narrative', '')} {' '.join(context_notes)}"
+            ).strip()
         clinical_findings = clinical_report_dict.get("findings", [])
 
     # Determine document_processing_status and overall status
@@ -493,6 +534,7 @@ def process_document_upload(
         "normalized_observations": [n.to_dict() for n in normalized_list],
         "extraction_diagnostics": [d.to_dict() for d in extraction_result.diagnostics],
         "ingestion_diagnostics": ingestion_diagnostics,
+        "extracted_patient_context": doc_ctx,
         "clinical_report": clinical_report_dict,
         "clinical_findings": clinical_findings,
         "error": err_obj,

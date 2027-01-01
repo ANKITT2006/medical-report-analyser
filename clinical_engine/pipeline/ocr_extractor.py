@@ -386,6 +386,7 @@ class ImageOCRExtractor:
             diagnostics=diagnostics,
             extraction_status=final_status,
             detected_format=detected_format,
+            extracted_patient_context=parsed_res.extracted_patient_context,
         )
 
     @staticmethod

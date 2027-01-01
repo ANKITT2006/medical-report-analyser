@@ -262,6 +262,7 @@ try:
         diagnostics: List[ExtractionDiagnostic] = Field(default_factory=list)
         extraction_status: ExtractionStatus
         detected_format: DocumentFormat = DocumentFormat.UNDETECTED
+        extracted_patient_context: Optional[Dict[str, Any]] = None
 
         def __init__(self, **data):
             if "extraction_status" not in data or data["extraction_status"] is None:
@@ -629,6 +630,8 @@ try:
         abnormal_metrics: int
         critical_metrics: int
         inconclusive_metrics: int
+        flagged_metrics: int = 0
+        categorized_metrics: int = 0
         findings: List[ClinicalFinding]
         protocols_applied: List[ClinicalProtocol]
         clinical_narrative: str
@@ -636,6 +639,8 @@ try:
         activity_recommendations: List[str]
         contraindications_to_avoid: List[str]
         physician_escalations: List[str]
+        flagged_metrics: int = 0
+        categorized_metrics: int = 0
         kidney_complementary_summary: Optional[Dict[str, Any]] = None
 
         def to_dict(self) -> Dict[str, Any]:
@@ -901,6 +906,7 @@ except ImportError:
         observations: List[RawObservation] = field(default_factory=list)
         diagnostics: List[ExtractionDiagnostic] = field(default_factory=list)
         detected_format: DocumentFormat = DocumentFormat.UNDETECTED
+        extracted_patient_context: Optional[Dict[str, Any]] = None
 
         def __post_init__(self):
             if self.extraction_status is None:
@@ -1237,6 +1243,8 @@ except ImportError:
         abnormal_metrics: int
         critical_metrics: int
         inconclusive_metrics: int
+        flagged_metrics: int = 0
+        categorized_metrics: int = 0
         findings: List[ClinicalFinding]
         protocols_applied: List[ClinicalProtocol]
         clinical_narrative: str
@@ -1244,6 +1252,8 @@ except ImportError:
         activity_recommendations: List[str]
         contraindications_to_avoid: List[str]
         physician_escalations: List[str]
+        flagged_metrics: int = 0
+        categorized_metrics: int = 0
         kidney_complementary_summary: Optional[Dict[str, Any]] = None
 
         def to_dict(self) -> Dict[str, Any]:

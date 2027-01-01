@@ -420,7 +420,21 @@ class DiagnosticEngine:
             status = MetricStatus.ELEVATED
             severity = SeverityLevel.MILD_HIGH
             is_abnormal = True
-            note = f"Elevated finding: {eval_value} {standard_unit} exceeds biological reference limit ({interval.max_normal})."
+            if metric_id == "ldl":
+                note = (
+                    f"Above desirable LDL-C target (< 100 {standard_unit} per 2018 AHA/ACC, NCEP ATP III, "
+                    f"and Lipid Association of India [LAI] Low/Moderate-risk guidance; LAI High-risk < 70 mg/dL, "
+                    f"Very High-risk < 50 mg/dL, Extreme-risk < 30 mg/dL). Not a universal biological reference "
+                    f"limit, standalone diagnosis, or statin-eligibility determination; evaluate with global ASCVD risk."
+                )
+            elif metric_id == "cholesterol_total":
+                note = (
+                    f"Above desirable Total Cholesterol target (< 200 {standard_unit} per NCEP ATP III / AHA/ACC). "
+                    f"Not a universal biological reference limit or standalone diagnosis; evaluate alongside "
+                    f"LDL-C, HDL-C, Triglycerides, and global ASCVD risk."
+                )
+            else:
+                note = f"Elevated finding: {eval_value} {standard_unit} exceeds biological reference limit ({interval.max_normal})."
 
         # Check Diagnostic Thresholds (Guideline alerts; NOT autonomous diagnoses)
         if hasattr(self.repository, "get_diagnostic_thresholds"):
@@ -460,13 +474,19 @@ class DiagnosticEngine:
                         f"THRESHOLD APPLICABILITY INCONCLUSIVE: {th_result.inconclusive_reason}"
                     )
 
+        if metric_id == "ldl":
+            ref_range_display = f"Desirable Target: < 100 {standard_unit} (Risk-Stratified; {interval.min_normal} - {interval.max_normal} {standard_unit})"
+        elif metric_id == "cholesterol_total":
+            ref_range_display = f"Desirable Target: < 200 {standard_unit} ({interval.min_normal} - {interval.max_normal} {standard_unit})"
+        else:
+            ref_range_display = ref_text
         return ClinicalFinding(
             metric_id=metric_id,
             biomarker_name=raw_label,
             category="General",
             detected_value=eval_value,
             unit=standard_unit,
-            reference_range_text=ref_text,
+            reference_range_text=ref_range_display,
             status=status,
             severity=severity,
             gauge_percent=gauge_pos,
@@ -1519,6 +1539,37 @@ class DiagnosticEngine:
     ) -> AnalysisReport:
         """End-to-end clinical ingestion and evaluation pipeline."""
         final_age = age if age is not None else age_years
+        final_gender = gender
+        from clinical_engine.pipeline.parser import extract_patient_demographics
+        doc_ctx = extract_patient_demographics(report_text)
+        context_conflicts: List[str] = []
+
+        if final_age is None:
+            if doc_ctx.get("age_years") is not None:
+                final_age = doc_ctx["age_years"]
+            elif doc_ctx.get("age_invalid_reason"):
+                context_conflicts.append(doc_ctx["age_invalid_reason"])
+        elif doc_ctx.get("age_years") is not None and abs(float(final_age) - float(doc_ctx["age_years"])) > 1e-6:
+            context_conflicts.append(
+                f"Conflicting patient age: input provided {final_age}, report text states {doc_ctx['age_years']}."
+            )
+            final_age = None
+
+        norm_user_sex = final_gender.strip().lower() if (final_gender and final_gender.strip().lower() in ("male", "female")) else None
+        context_notes: List[str] = []
+        if norm_user_sex is None:
+            if doc_ctx.get("biological_sex") is not None:
+                final_gender = doc_ctx["biological_sex"]
+            elif doc_ctx.get("sex_invalid_reason"):
+                context_conflicts.append(doc_ctx["sex_invalid_reason"])
+            elif doc_ctx.get("sex_ambiguity_reason"):
+                context_notes.append(doc_ctx["sex_ambiguity_reason"])
+        elif doc_ctx.get("biological_sex") is not None and norm_user_sex != doc_ctx["biological_sex"]:
+            context_conflicts.append(
+                f"Conflicting biological sex: input provided '{norm_user_sex}', report text states '{doc_ctx['biological_sex']}'."
+            )
+            final_gender = None
+
         final_pregnant = is_pregnant
         if final_pregnant is None and pregnancy_status:
             p_upper = pregnancy_status.upper().strip()
@@ -1531,7 +1582,7 @@ class DiagnosticEngine:
 
         patient = PatientContext(
             age_years=final_age,
-            biological_sex=gender,
+            biological_sex=final_gender,
             is_pregnant=final_pregnant,
             gestational_age_weeks=gestational_age_weeks,
             gestational_trimester=gestational_trimester,
@@ -1581,7 +1632,12 @@ class DiagnosticEngine:
                     contradiction_reason=contradiction,
                 )
 
-        return self._build_analysis_report(findings, protocols_map)
+        rep = self._build_analysis_report(findings, protocols_map)
+        if context_conflicts:
+            rep.clinical_narrative = f"{rep.clinical_narrative} [CONTEXT CONFLICT] {' '.join(context_conflicts)}".strip()
+        if context_notes:
+            rep.clinical_narrative = f"{rep.clinical_narrative} {' '.join(context_notes)}".strip()
+        return rep
 
     def analyze_normalized_observations(
         self,
@@ -1716,10 +1772,28 @@ class DiagnosticEngine:
     ) -> AnalysisReport:
         """Constructs an AnalysisReport from evaluated ClinicalFinding records."""
         total_count = len(findings)
+        inconclusive_count = sum(
+            1 for f in findings
+            if f.status in (MetricStatus.INCONCLUSIVE, MetricStatus.UNKNOWN)
+        )
+        critical_count = sum(
+            1 for f in findings
+            if f.status not in (MetricStatus.INCONCLUSIVE, MetricStatus.UNKNOWN) and f.is_critical
+        )
+        flagged_count = sum(
+            1 for f in findings
+            if f.status not in (MetricStatus.INCONCLUSIVE, MetricStatus.UNKNOWN)
+            and not f.is_critical
+            and f.is_abnormal
+        )
         abnormal_count = sum(1 for f in findings if f.is_abnormal)
-        critical_count = sum(1 for f in findings if f.is_critical)
-        normal_count = sum(1 for f in findings if f.status == MetricStatus.NORMAL)
-        inconclusive_count = sum(1 for f in findings if f.status in (MetricStatus.INCONCLUSIVE, MetricStatus.UNKNOWN))
+        normal_count = sum(
+            1 for f in findings
+            if f.status == MetricStatus.NORMAL and not f.is_critical and not f.is_abnormal
+        )
+        categorized_count = (
+            total_count - inconclusive_count - critical_count - flagged_count - normal_count
+        )
         evaluated_count = total_count - inconclusive_count
 
         if evaluated_count <= 0:
@@ -1743,6 +1817,8 @@ class DiagnosticEngine:
                 abnormal_metrics=0,
                 critical_metrics=0,
                 inconclusive_metrics=inconclusive_count,
+                flagged_metrics=0,
+                categorized_metrics=0,
                 findings=findings,
                 protocols_applied=[],
                 clinical_narrative=narrative,
@@ -1769,11 +1845,11 @@ class DiagnosticEngine:
             if critical_count > 0 or abnormal_count >= 3:
                 score = max(30, min(100, 100 - (abnormal_count * 12) - (critical_count * 16)))
                 risk_level = "High"
-                risk_desc = "High Priority Attention Needed"
+                risk_desc = "Rule-Based Summary: Multiple or Critical Flagged Parameters"
             elif abnormal_count > 0:
                 score = max(30, min(100, 100 - (abnormal_count * 12) - (critical_count * 16)))
                 risk_level = "Medium"
-                risk_desc = "Moderate Attention Needed"
+                risk_desc = "Rule-Based Summary: Flagged Parameter(s) Present"
             elif inconclusive_count > 0:
                 score = None
                 risk_level = "Inconclusive"
@@ -1879,6 +1955,12 @@ class DiagnosticEngine:
                 f"Review prioritized lifestyle guidelines and consult your healthcare provider."
             )
 
+        if score is not None:
+            narrative += (
+                " Note: The numerical summary score is an unvalidated internal rule-based index "
+                "(100 - 12*flagged - 16*critical, bounded 30-100) and not a clinically validated risk score."
+            )
+
         egfr_finding = next(
             (
                 f for f in findings
@@ -1921,6 +2003,8 @@ class DiagnosticEngine:
             abnormal_metrics=abnormal_count,
             critical_metrics=critical_count,
             inconclusive_metrics=inconclusive_count,
+            flagged_metrics=flagged_count,
+            categorized_metrics=categorized_count,
             findings=findings,
             protocols_applied=protocols_applied,
             clinical_narrative=narrative,

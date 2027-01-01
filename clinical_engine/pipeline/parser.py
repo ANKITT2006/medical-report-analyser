@@ -60,9 +60,154 @@ DATE_PATTERN = re.compile(
 
 # Regex for metadata labels that should never be extracted as biomarkers
 METADATA_LABELS_PATTERN = re.compile(
-    r"^(?:patient\s*id|patient\s*name|mrn|dob|date\s*of\s*birth|collection\s*date|collected\s*date|order\s*id|accession|specimen|collected|reported|report\s*status|doctor|physician|hospital|clinic|page|note|notes|comment|comments|impression|interpretation)\b",
+    r"^(?:patient\s*id|patient\s*name|patient\s*age|age|biological\s*sex|sex|gender|mrn|dob|date\s*of\s*birth|collection\s*date|collected\s*date|order\s*id|accession|specimen|collected|reported|report\s*status|doctor|physician|hospital|clinic|page|note|notes|comment|comments|impression|interpretation)\b",
     re.IGNORECASE
 )
+
+_AGE_LABEL_RE = re.compile(
+    r"^(?:[\*\-\•\d\.\s]*)(?:patient\s+)?age\s*[:=\-]\s*([+\-]?\d+(?:\.\d+)?)\s*(?:years?|yrs?|y)?\b",
+    re.IGNORECASE,
+)
+_AGE_PHRASE_RE = re.compile(
+    r"(?:^|[\s,;(\[])(\d+(?:\.\d+)?)\s*(?:years?\s+old|yrs?\s+old|y/o)\b",
+    re.IGNORECASE,
+)
+_SEX_LABEL_RE = re.compile(
+    r"^(?:[\*\-\•\d\.\s]*)(biological\s+sex|sex)\s*[:=\-]\s*(.+?)\s*$",
+    re.IGNORECASE,
+)
+_SEX_TAB_RE = re.compile(
+    r"^(biological\s+sex|sex)\s*[\t|,;]\s*(.+?)\s*$",
+    re.IGNORECASE,
+)
+_GENDER_LABEL_RE = re.compile(
+    r"^(?:[\*\-\•\d\.\s]*)(gender(?:\s+identity)?)\s*[:=\-\t|,;]\s*(.+?)\s*$",
+    re.IGNORECASE,
+)
+
+
+def extract_patient_demographics(text: str) -> Dict[str, Any]:
+    """
+    Extracts explicit patient age (18-120 years) and biological sex (male/female)
+    from report text without inferring from names or unrelated numbers.
+
+    Biological sex semantics:
+    - 'Biological Sex' is accepted when value is Male/Female/M/F.
+    - 'Sex' is accepted only when its value is unambiguously a biological
+      laboratory reference variable (Male/Female/M/F).
+    - Generic 'Gender' fields are never automatically interpreted as biological
+      sex; original source field/value are preserved and biological_sex remains
+      None (UNKNOWN).
+    """
+    ctx: Dict[str, Any] = {
+        "age_years": None,
+        "biological_sex": None,
+        "raw_sex_field": None,
+        "raw_sex_value": None,
+        "sex_ambiguous": False,
+        "sex_ambiguity_reason": None,
+        "age_source_location": None,
+        "sex_source_location": None,
+        "age_invalid_reason": None,
+        "sex_invalid_reason": None,
+        "age_conflict": False,
+        "sex_conflict": False,
+    }
+    if not text:
+        return ctx
+
+    found_ages: List[Tuple[float, int, str]] = []
+    found_sexes: List[Tuple[str, str, str, int, str]] = []
+    ambiguous_sexes: List[Tuple[str, str, str, int, str]] = []
+
+    for line_no, raw_line in enumerate(text.splitlines(), start=1):
+        line = raw_line.strip()
+        if not line:
+            continue
+
+        # Support tabular/delimited age or sex cells (e.g. "Age\t45 years" or "Biological Sex,Male")
+        tab_age = re.match(r"^(?:patient\s+)?age\s*[\t|,;]\s*([+\-]?\d+(?:\.\d+)?)\s*(?:years?|yrs?|y)?\b", line, re.IGNORECASE)
+        m_age = _AGE_LABEL_RE.match(line) or tab_age or _AGE_PHRASE_RE.search(line)
+        if m_age:
+            try:
+                val = float(m_age.group(1))
+                if 18.0 <= val <= 120.0:
+                    found_ages.append((val, line_no, line))
+                else:
+                    ctx["age_invalid_reason"] = f"Extracted patient age {val} is outside supported adult range (18-120 years)."
+            except ValueError:
+                pass
+
+        m_sex = _SEX_LABEL_RE.match(line) or _SEX_TAB_RE.match(line)
+        if m_sex:
+            field_label = m_sex.group(1).strip()
+            raw_val = m_sex.group(2).strip()
+            val_token_match = re.match(r"^(male|female|m|f)(?:\b|[\s,;.]|$)", raw_val, re.IGNORECASE)
+            # Reject if value carries non-biological qualifiers like 'identity' or 'preferred'
+            has_non_bio_qual = bool(re.search(r"\b(?:identity|preferred|social)\b", raw_val, re.IGNORECASE))
+            if val_token_match and not has_non_bio_qual:
+                raw_s = val_token_match.group(1).strip().lower()
+                norm_s = "male" if raw_s in ("male", "m") else "female"
+                found_sexes.append((norm_s, field_label, raw_val, line_no, line))
+            else:
+                ambiguous_sexes.append((
+                    field_label,
+                    raw_val,
+                    f"Ambiguous '{field_label}' value ('{line}') cannot be safely interpreted as biological sex; biological sex remains UNKNOWN.",
+                    line_no,
+                    line,
+                ))
+            continue
+
+        m_gender = _GENDER_LABEL_RE.match(line)
+        if m_gender:
+            field_label = m_gender.group(1).strip()
+            raw_val = m_gender.group(2).strip()
+            ambiguous_sexes.append((
+                field_label,
+                raw_val,
+                f"Generic '{field_label}' field ('{line}') is not automatically interpreted as biological sex; biological sex remains UNKNOWN.",
+                line_no,
+                line,
+            ))
+
+    distinct_ages = {round(a[0], 4) for a in found_ages}
+    if len(distinct_ages) > 1:
+        ctx["age_conflict"] = True
+        ctx["age_invalid_reason"] = f"Conflicting patient ages extracted from document: {sorted(distinct_ages)}."
+    elif len(found_ages) >= 1:
+        ctx["age_years"] = found_ages[0][0]
+        ctx["age_source_location"] = {"line_number": found_ages[0][1], "raw_text": found_ages[0][2]}
+
+    distinct_sexes = {s[0] for s in found_sexes}
+    if len(distinct_sexes) > 1:
+        ctx["sex_conflict"] = True
+        ctx["sex_invalid_reason"] = f"Conflicting biological sex values extracted from document: {sorted(distinct_sexes)}."
+    elif len(found_sexes) >= 1:
+        norm_s, field_label, raw_val, l_no, raw_ln = found_sexes[0]
+        ctx["biological_sex"] = norm_s
+        ctx["raw_sex_field"] = field_label
+        ctx["raw_sex_value"] = raw_val
+        ctx["sex_source_location"] = {
+            "line_number": l_no,
+            "raw_text": raw_ln,
+            "source_field": field_label,
+            "source_value": raw_val,
+        }
+    elif len(ambiguous_sexes) >= 1:
+        field_label, raw_val, reason, l_no, raw_ln = ambiguous_sexes[0]
+        ctx["raw_sex_field"] = field_label
+        ctx["raw_sex_value"] = raw_val
+        ctx["sex_ambiguous"] = True
+        ctx["sex_ambiguity_reason"] = reason
+        ctx["sex_source_location"] = {
+            "line_number": l_no,
+            "raw_text": raw_ln,
+            "source_field": field_label,
+            "source_value": raw_val,
+        }
+
+    return ctx
 
 # Regex to detect reference interval patterns like "12.0 - 15.5", "70-99", "< 200", "> 60"
 REF_RANGE_PATTERN = re.compile(
@@ -148,6 +293,8 @@ class DelimitedTextStrategy:
         for idx, line in enumerate(lines, start=1):
             line_str = line.strip()
             if not line_str or line_str.startswith("#") or line_str.startswith("//"):
+                continue
+            if METADATA_LABELS_PATTERN.match(line_str):
                 continue
 
             # Skip lines matching date patterns only or metadata header fields
@@ -432,7 +579,7 @@ class CSVTableStrategy:
     """
 
     HEADER_ALIASES: Dict[str, List[str]] = {
-        "biomarker": ["test", "test name", "test_name", "parameter", "analytic", "description", "analyte", "investigation"],
+        "biomarker": ["biomarker", "test", "test name", "test_name", "parameter", "analytic", "description", "analyte", "investigation"],
         "result": ["result", "value", "observed value", "measurement", "test result", "patient result"],
         "unit": ["unit", "units", "result unit", "standard unit"]
     }
@@ -774,10 +921,14 @@ class CompositeReportExtractor:
                 detected_format=document_format
             )
 
+        demographics = extract_patient_demographics(content)
+
         # 1. Format-specific dispatch
         if document_format in (DocumentFormat.CSV, DocumentFormat.TSV):
             delim = "\t" if document_format == DocumentFormat.TSV else None
-            return CSVTableStrategy.extract_result(content, delimiter=delim)
+            res = CSVTableStrategy.extract_result(content, delimiter=delim)
+            res.extracted_patient_context = demographics
+            return res
 
         first_line = content.strip().splitlines()[0]
 
@@ -787,7 +938,9 @@ class CompositeReportExtractor:
             has_bio = any(any(alias in t for alias in CSVTableStrategy.HEADER_ALIASES["biomarker"]) for t in header_tokens)
             has_res = any(any(alias in t for alias in CSVTableStrategy.HEADER_ALIASES["result"]) for t in header_tokens)
             if has_bio and has_res:
-                return CSVTableStrategy.extract_result(content, delimiter="\t")
+                res = CSVTableStrategy.extract_result(content, delimiter="\t")
+                res.extracted_patient_context = demographics
+                return res
 
         # 3. Check for explicit CSV / Semicolon structured table
         if ("," in first_line or ";" in first_line) and not re.search(r"[:=\-]", first_line):
@@ -796,24 +949,30 @@ class CompositeReportExtractor:
             has_bio = any(any(alias in t for alias in CSVTableStrategy.HEADER_ALIASES["biomarker"]) for t in header_tokens)
             has_res = any(any(alias in t for alias in CSVTableStrategy.HEADER_ALIASES["result"]) for t in header_tokens)
             if has_bio and has_res:
-                return CSVTableStrategy.extract_result(content, delimiter=delim)
+                res = CSVTableStrategy.extract_result(content, delimiter=delim)
+                res.extracted_patient_context = demographics
+                return res
 
         # 4. Standard Delimited Text extraction (colon, equals, hyphen)
         res_delim = DelimitedTextStrategy.extract_result(content)
         if res_delim.observations:
+            res_delim.extracted_patient_context = demographics
             return res_delim
 
         # 5. Check for Columnar table format (fixed width / multi-space separated)
         res_col = ColumnarTableStrategy.extract_result(content)
         if res_col.observations or res_col.diagnostics:
+            res_col.extracted_patient_context = demographics
             return res_col
 
         # 6. Multiline Pair fallback
         res_multi = MultilinePairStrategy.extract_result(content)
         if res_multi.observations or res_multi.diagnostics:
+            res_multi.extracted_patient_context = demographics
             return res_multi
 
         # 7. Fallback if no strategy produced observations: return empty success or delimiter result
+        res_delim.extracted_patient_context = demographics
         return res_delim
 
     @classmethod
@@ -852,6 +1011,8 @@ class ClinicalReportParser:
         for idx, line in enumerate(lines, start=1):
             line_str = line.strip()
             if not line_str or line_str.startswith("#") or line_str.startswith("//"):
+                continue
+            if METADATA_LABELS_PATTERN.match(line_str):
                 continue
 
             loinc_line = re.match(
